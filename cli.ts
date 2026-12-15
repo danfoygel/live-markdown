@@ -1,0 +1,254 @@
+#!/usr/bin/env bun
+// CLI for the Kairos editor, mostly for Claude Code sessions.
+//
+//   bun cli.ts open <file.md> [--browser] [--create] [--no-watch]
+//                                                        open a file (starts the server if needed) and,
+//                                                        from a Claude Code session, watch its comments
+//   bun cli.ts start                          start the server in the background
+//   bun cli.ts status                         server, watchers, waiting comments
+//   bun cli.ts context                        file + selection open in the editor
+//   bun cli.ts comments [file] [--all]        list comment threads (open ones by default)
+//   bun cli.ts show <thread>                  one thread in full
+//   bun cli.ts working <thread>               show "Claude is working" on a thread
+//   bun cli.ts reply <thread> "<message>" [--resolve]
+//   bun cli.ts done <thread>                  react with a check mark: done, no reply needed
+//   bun cli.ts resolve <thread>
+//   bun cli.ts watch [file]                   send comments on a file (or all files) to this session
+//   bun cli.ts unwatch [file]                 stop sending them here
+//   bun cli.ts watch-url [file]               WebSocket URL for the Monitor tool (the older way to watch)
+
+import { mkdirSync, openSync } from "node:fs";
+import { basename, join } from "node:path";
+import type { Thread } from "./shared/types";
+
+const PORT = Number(process.env.EDITOR_PORT) || 3070;
+const BASE = `http://localhost:${PORT}`;
+const DIR = import.meta.dir;
+
+async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const res = await fetch(BASE + path, {
+    method: init?.method ?? (init?.body ? "POST" : "GET"),
+    headers: { "content-type": "application/json" },
+    body: init?.body ? JSON.stringify(init.body) : undefined,
+  });
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? res.statusText);
+  return data;
+}
+
+async function running(): Promise<boolean> {
+  try {
+    await fetch(`${BASE}/api/status`, { signal: AbortSignal.timeout(800) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureServer(): Promise<void> {
+  if (await running()) return;
+  mkdirSync(join(DIR, "data"), { recursive: true });
+  const log = openSync(join(DIR, "data", "server.log"), "a");
+  const proc = Bun.spawn(["bun", join(DIR, "server", "server.ts")], {
+    cwd: join(DIR, "..", ".."),
+    stdio: ["ignore", log, log],
+    env: { ...process.env, NODE_ENV: "production" },
+  });
+  proc.unref();
+  for (let i = 0; i < 60; i++) {
+    await Bun.sleep(150);
+    if (await running()) return;
+  }
+  throw new Error(`server didn't start; see ${join(DIR, "data", "server.log")}`);
+}
+
+const absolute = (p: string) =>
+  p.startsWith("/") || p.startsWith("~") ? p : join(process.cwd(), p);
+
+// Registers this Claude Code session's inbox socket with the server, so
+// comments reach it as messages and wake it when it's idle (server/inbox.ts).
+// Returns null outside a session that has one.
+async function watch(file: string | null): Promise<string | null> {
+  const socket = process.env.CLAUDE_CODE_MESSAGING_SOCKET;
+  if (!socket) return null;
+  const r = await call<{ pending: number }>("/api/claude/watch", {
+    body: {
+      socket,
+      token: process.env.CLAUDE_CODE_MESSAGING_TOKEN,
+      file: file ?? undefined,
+      label: basename(process.cwd()),
+    },
+  });
+  const waiting = r.pending
+    ? ` ${r.pending} comment${r.pending === 1 ? " was" : "s were"} already waiting and ${r.pending === 1 ? "is" : "are"} on the way.`
+    : "";
+  return `Watching ${file ?? "all files"}: comments arrive in this session as messages, with nothing left running.${waiting}`;
+}
+
+const NO_INBOX =
+  "This session has no inbox socket (CLAUDE_CODE_MESSAGING_SOCKET is unset), so comments can't be sent to it. Watch with the Monitor tool instead:";
+const watchUrl = (file: string | null) =>
+  `ws://localhost:${PORT}/claude/ws${file ? `?file=${encodeURIComponent(file)}` : ""}`;
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
+
+function printThread(t: Thread & { display?: string }, full = false): void {
+  console.log(`${t.id}  [${t.state}]  ${t.display ?? t.path}`);
+  const on = t.anchor.exact || `[removed text] ${t.anchor.removed ?? ""}`;
+  console.log(`  on: "${clip(on.replace(/\s+/g, " "), full ? 2000 : 120)}"`);
+  const msgs = full ? t.messages : t.messages.slice(-2);
+  for (const m of msgs)
+    console.log(
+      `  ${m.author === "you" ? "User" : "Claude"}: ${full ? m.body : clip(m.body, 200)}`,
+    );
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [cmd, ...rest] = argv;
+  const flags = new Set(rest.filter((a) => a.startsWith("--")));
+  const args = rest.filter((a) => !a.startsWith("--"));
+
+  switch (cmd) {
+    case "start":
+      await ensureServer();
+      console.log(`Editor running at ${BASE}`);
+      return 0;
+    case "open": {
+      if (!args[0]) throw new Error("usage: open <file.md>");
+      await ensureServer();
+      const r = await call<{ url: string; path: string }>("/api/open", {
+        body: { path: absolute(args[0]), create: flags.has("--create") },
+      });
+      console.log(r.url);
+      if (flags.has("--browser")) Bun.spawnSync(["open", r.url]);
+      // Opening a file for someone means watching it too (editor-watch skill).
+      // The file is open either way, so a failed registration (a server from
+      // before this route, a socket that has gone) isn't a failed `open`.
+      if (!flags.has("--no-watch")) {
+        try {
+          const watching = await watch(r.path);
+          if (watching) console.log(watching);
+        } catch (e) {
+          console.log(
+            `Not watching: ${e instanceof Error ? e.message : e}. Watch with the Monitor tool instead: ${watchUrl(r.path)}`,
+          );
+        }
+      }
+      return 0;
+    }
+    case "status": {
+      if (!(await running())) {
+        console.log("Editor server is not running (start it with: bun cli.ts start)");
+        return 1;
+      }
+      const s = await call<{
+        listeners: { file: string | null; via: string; label?: string }[];
+        editors: number;
+        pending: number;
+      }>("/api/status");
+      console.log(`Server: ${BASE}`);
+      console.log(`Editor tabs open: ${s.editors}`);
+      console.log(`Claude sessions watching: ${s.listeners.length}`);
+      for (const l of s.listeners)
+        console.log(
+          `  ${l.file ?? "all files"} (${l.via === "inbox" ? `inbox${l.label ? `, ${l.label}` : ""}` : "Monitor"})`,
+        );
+      console.log(`Comments waiting for Claude: ${s.pending}`);
+      return 0;
+    }
+    case "context": {
+      const r = await call<{
+        context: { display: string; path: string; selection: string; at: string } | null;
+      }>("/api/context");
+      if (!r.context) console.log("No editor context yet.");
+      else {
+        console.log(`File: ${r.context.path}`);
+        console.log(
+          `Selection (${r.context.at}): ${r.context.selection ? `"${r.context.selection}"` : "(none)"}`,
+        );
+      }
+      return 0;
+    }
+    case "comments": {
+      const all = flags.has("--all");
+      const r = await call<{ threads: (Thread & { display: string })[] }>("/api/threads/all");
+      const filter = args[0]
+        ? args[0].startsWith("/")
+          ? args[0]
+          : join(process.cwd(), args[0])
+        : null;
+      const list = r.threads.filter(
+        (t) => (all || t.state !== "resolved") && (!filter || t.path === filter),
+      );
+      if (!list.length) console.log("No comment threads.");
+      for (const t of list) printThread(t);
+      return 0;
+    }
+    case "show": {
+      const r = await call<{ thread: Thread; display: string }>(`/api/threads/${args[0]}`);
+      printThread({ ...r.thread, display: r.display }, true);
+      return 0;
+    }
+    case "working":
+      await call(`/api/threads/${args[0]}/state`, { body: { state: "working" } });
+      console.log(`${args[0]} marked as working`);
+      return 0;
+    case "reply": {
+      const [id, ...words] = args;
+      if (!id || !words.length) throw new Error('usage: reply <thread> "<message>" [--resolve]');
+      await call(`/api/threads/${id}/reply`, {
+        body: { body: words.join(" "), author: "claude", resolve: flags.has("--resolve") },
+      });
+      console.log(`Replied on ${id}${flags.has("--resolve") ? " and resolved it" : ""}`);
+      return 0;
+    }
+    case "done":
+      await call(`/api/threads/${args[0]}/done`, { body: {} });
+      console.log(`${args[0]} marked done (check mark, no reply)`);
+      return 0;
+    case "resolve":
+      await call(`/api/threads/${args[0]}/state`, { body: { state: "resolved" } });
+      console.log(`${args[0]} resolved`);
+      return 0;
+    case "watch": {
+      const file = args[0] ? absolute(args[0]) : null;
+      await ensureServer();
+      const watching = await watch(file);
+      console.log(watching ?? `${NO_INBOX} ${watchUrl(file)}`);
+      return watching ? 0 : 3;
+    }
+    case "unwatch": {
+      const socket = process.env.CLAUDE_CODE_MESSAGING_SOCKET;
+      if (!socket) throw new Error("this session has no inbox socket, so it isn't registered");
+      const r = await call<{ removed: number }>("/api/claude/unwatch", {
+        body: { socket, file: args[0] ? absolute(args[0]) : undefined },
+      });
+      console.log(
+        r.removed ? "Stopped watching: comments no longer come here." : "Wasn't watching.",
+      );
+      return 0;
+    }
+    case "watch-url":
+      console.log(watchUrl(args[0] ? absolute(args[0]) : null));
+      return 0;
+    default: {
+      // Usage = the header comment, up to the first blank line.
+      const lines = (await Bun.file(import.meta.path).text()).split("\n");
+      console.log(
+        lines
+          .slice(1, lines.indexOf(""))
+          .map((l) => l.replace(/^\/\/ ?/, ""))
+          .join("\n"),
+      );
+      return cmd ? 2 : 0;
+    }
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (e) => {
+    console.error(`error: ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  },
+);

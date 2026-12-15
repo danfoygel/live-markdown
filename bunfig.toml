@@ -1,0 +1,5 @@
+# Supply-chain floor, as in the root bunfig.toml: the editor has its own bun.lock,
+# so bun reads only this file here. Resolve no version published in the last 3
+# days (259200 seconds).
+[install]
+minimumReleaseAge = 259200

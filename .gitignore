@@ -1,0 +1,7 @@
+node_modules/
+# Local editor state: history snapshots, comments, Pangram scores, sync links.
+data/
+# Keys for the optional Pangram and Notion features.
+.env
+.env.local
+pangram/.env

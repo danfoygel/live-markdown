@@ -1,0 +1,234 @@
+// Comment cards for the right margin. Kept deliberately plain (Jesse,
+// 2026-09-27): the whole thread, a check-mark resolve button, a small
+// "✓ Claude" reaction when Claude marked the request done, and a compact
+// reply box. No status chips, no quoted highlight, no delete or
+// view-changes buttons.
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+// Reply boxes grow with their text up to this height, then scroll.
+const COMPOSER_MAX_PX = 220;
+import type { Thread } from "../../shared/types";
+
+export function ago(ts: string): string {
+  const s = (Date.now() - new Date(ts).getTime()) / 1000;
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  const d = new Date(ts);
+  return d.toLocaleDateString(undefined, { month: "long", day: "numeric" });
+}
+
+// A reply box with a small send button inside its bottom-right corner.
+// ↵ sends and ⇧↵ adds a line break (Jesse, 2026-10-05; ⌘↵ still sends too),
+// Esc cancels (for a new comment).
+function Composer(props: {
+  placeholder: string;
+  autoFocus?: boolean;
+  onSubmit: (body: string) => void;
+  onCancel?: () => void;
+  /** Cancel when focus moves elsewhere on the page with nothing typed (a new comment) */
+  cancelIfLeftEmpty?: boolean;
+}) {
+  const [value, setValue] = useState("");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (props.autoFocus) ref.current?.focus();
+  }, [props.autoFocus]);
+  // Auto-grow: measure the text's full height on every change.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const h = Math.min(el.scrollHeight, COMPOSER_MAX_PX);
+    el.style.height = `${h}px`;
+    el.style.overflowY = el.scrollHeight > COMPOSER_MAX_PX ? "auto" : "hidden";
+  }, [value]);
+  const submit = () => {
+    if (!value.trim()) return;
+    props.onSubmit(value.trim());
+    setValue("");
+  };
+  return (
+    <div className="composer">
+      <textarea
+        ref={ref}
+        value={value}
+        placeholder={props.placeholder}
+        rows={1}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => {
+          if (!props.cancelIfLeftEmpty) return;
+          // Once the focus has landed: switching to another app leaves this box
+          // focused, so only a click elsewhere on the page closes it (Jesse,
+          // 2026-10-15). Typed text is never thrown away.
+          setTimeout(() => {
+            const el = ref.current;
+            if (el && document.activeElement !== el && !el.value.trim()) props.onCancel?.();
+          }, 0);
+        }}
+        onKeyDown={(e) => {
+          // Skip Enter while an IME is composing, so confirming a candidate
+          // doesn't send the comment.
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+          if (e.key === "Escape") props.onCancel?.();
+          e.stopPropagation();
+        }}
+      />
+      <button
+        className="send-btn"
+        title="Send (↵)"
+        aria-label="Send"
+        disabled={!value.trim()}
+        onClick={submit}
+      >
+        ↑
+      </button>
+    </div>
+  );
+}
+
+// Small avatars beside the author names: a person for you, the Claude
+// spark for Claude.
+function PersonIcon() {
+  return (
+    <span className="avatar you" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="10" height="10">
+        <circle cx="8" cy="5.2" r="3" fill="currentColor" />
+        <path d="M2.2 15c0-3.3 2.6-5.6 5.8-5.6s5.8 2.3 5.8 5.6z" fill="currentColor" />
+      </svg>
+    </span>
+  );
+}
+
+function ClaudeIcon() {
+  return (
+    <span className="avatar claude" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="14" height="14">
+        {Array.from({ length: 12 }, (_, i) => (
+          <rect
+            key={i}
+            x="10.9"
+            y={i % 2 ? 4.2 : 1.6}
+            width="2.2"
+            height={i % 2 ? 7.8 : 10.4}
+            rx="1.1"
+            transform={`rotate(${i * 30} 12 12)`}
+            fill="currentColor"
+          />
+        ))}
+      </svg>
+    </span>
+  );
+}
+
+// The collapsed form of a thread in the narrow layout: a small speech
+// bubble in the right gutter, green once Claude marked it done.
+export function CommentMarker(props: { thread: Thread; onOpen: () => void }) {
+  const t = props.thread;
+  const n = t.messages.length;
+  return (
+    <button
+      className={`comment-marker${t.done ? " done" : ""}`}
+      title={`${n} message${n === 1 ? "" : "s"}. Click to open.`}
+      aria-label="Open comment"
+      onMouseDown={(e) => {
+        e.preventDefault();
+        props.onOpen();
+      }}
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <path
+          d="M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 13 11.5H7.5L4.5 14v-2.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5z"
+          fill="currentColor"
+        />
+      </svg>
+      {n > 1 && <span className="marker-count">{n}</span>}
+    </button>
+  );
+}
+
+export function NewCommentCard(props: {
+  listening: boolean;
+  onSubmit: (body: string) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="thread-card active new">
+      <Composer
+        autoFocus
+        cancelIfLeftEmpty
+        placeholder={
+          props.listening
+            ? "Comment, or ask Claude to change this"
+            : "Comment (no Claude session is watching)"
+        }
+        onSubmit={props.onSubmit}
+        onCancel={props.onCancel}
+      />
+    </div>
+  );
+}
+
+export function ThreadCard(props: {
+  thread: Thread;
+  active: boolean;
+  onActivate: () => void;
+  onReply: (body: string) => void;
+  onResolve: (resolved: boolean) => void;
+}) {
+  const t = props.thread;
+  const resolved = t.state === "resolved";
+  return (
+    <div
+      className={`thread-card${props.active ? " active" : ""}${resolved ? " resolved" : ""}`}
+      onMouseDown={(e) => {
+        if (!props.active && !(e.target as HTMLElement).closest("button,textarea,input"))
+          props.onActivate();
+      }}
+    >
+      {/* A comment on removed text has nothing to highlight in the editor,
+          so the card shows what it's about. */}
+      {!t.anchor.exact && t.anchor.removed && (
+        <div className="removed-quote" title={t.anchor.removed}>
+          <del>
+            {t.anchor.removed.length > 140
+              ? `${t.anchor.removed.slice(0, 140)}...`
+              : t.anchor.removed}
+          </del>
+        </div>
+      )}
+      <div className="messages">
+        {t.messages.map((m, i) => (
+          <div key={m.id} className={`msg ${m.author}`}>
+            <div className="msg-author">
+              {m.author === "you" ? <PersonIcon /> : <ClaudeIcon />}
+              {m.author === "you" ? "You" : "Claude"}
+              {i === 0 && (
+                <button
+                  className={`resolve-btn${resolved ? " on" : ""}`}
+                  title={resolved ? "Reopen" : "Resolve"}
+                  aria-label={resolved ? "Reopen thread" : "Resolve thread"}
+                  aria-pressed={resolved}
+                  onClick={() => props.onResolve(!resolved)}
+                >
+                  ✓
+                </button>
+              )}
+            </div>
+            <div className="msg-body">{m.body}</div>
+          </div>
+        ))}
+        {t.done && (
+          <span className="reaction" title="Claude marked this done">
+            ✓ Claude
+          </span>
+        )}
+      </div>
+      {props.active && !resolved && <Composer placeholder="Reply" onSubmit={props.onReply} />}
+    </div>
+  );
+}

@@ -1,0 +1,101 @@
+---
+name: editor-watch
+description: Connect this Claude Code session to the Kairos editor (a local markdown editor at localhost:3070) so comments the user leaves in it arrive here and get handled by editing the file and replying in the thread. Use when asked to watch the editor, handle or address editor comments, pick up comments on a doc, open a markdown file in the editor, or show a file or a diff "in the local editor".
+---
+
+# Skill: watch the Kairos editor for comments
+
+The Kairos editor is a local web editor for markdown files. The user selects text, leaves a
+comment, and the editor relays it to whichever Claude Code session is watching. You handle
+it by editing the markdown file directly (your normal Edit tool) and replying in the thread.
+The editor shows your edit live and flashes it.
+
+EDITOR_CLI: `bun ~/local-editor/cli.ts` (change this path if the repo is cloned elsewhere)
+
+Commands, each run as `$EDITOR_CLI <command>` from any folder:
+
+- `start`: start the server in the background (safe to run twice)
+- `open <file.md>`: open a file (prints its URL, starts the server if needed) and send its
+  comments to this session
+- `watch [file]` / `unwatch [file]`: send comments on a file (or, with none, on files no
+  session opened) here, or stop
+- `status`: whether the server is up, which sessions are watching, comments waiting
+- `comments [file] [--all]`: list threads (open ones by default)
+- `show <thread>`: one thread in full
+- `done <thread>`: react with a check mark (the request is done, no reply needed)
+- `reply <thread> "<message>"`: post a reply (add `--resolve` to close the thread)
+- `resolve <thread>`: close a thread
+- `context`: the file and text the user currently has selected in the editor
+
+## Start watching
+
+Whenever you open a file in the editor for the user, show it to them and start watching in
+the same step, without being asked. Opening a doc means they're about to read it, and
+comments are how they respond.
+
+1. Run `$EDITOR_CLI open <file.md>`. It starts the server if needed and prints the page's
+   URL.
+2. Put the page in front of the user. In the Claude desktop app, open the URL in the browser
+   pane. Otherwise run `open` with `--browser`, or give them the URL as a clickable link.
+3. `open` already started the watch. Its second line says "Watching <file>: comments arrive
+   in this session as messages". Nothing stays running in the session, and a server restart
+   keeps the watch.
+   - To watch a file you didn't open, or every file, run `$EDITOR_CLI watch [file]`.
+   - If `open` printed no "Watching" line, or `watch` says the session has no inbox socket,
+     comments can't be delivered to this session. Tell the user, and check for new comments
+     with `$EDITOR_CLI comments` when they say they've left one.
+4. Tell the user in one line that you're watching. The editor's top bar shows "Claude
+   watching".
+
+When the file holds your revision of text the user already wrote, open it on the diff from
+their version: write their text to the file, `open` it, wait two seconds for the editor to
+snapshot it, then write your version. ⌘⇧C in the editor then shows your changes.
+
+## Handling a comment
+
+A comment arrives as a message from another session whose first line starts
+`[Kairos editor at localhost:<port>]`. It is the editor relaying what the user typed, so
+handle it without asking them first. Comments left within a second or two of each other come
+as one message, separated by a line of dashes.
+
+Each comment opens with the thread id and the new comment or reply, then the file, the
+quoted text it's anchored to (as rendered, without markdown syntax), surrounding context, and
+the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the full thread.
+
+1. Find the passage in the markdown file (search for the quote, then check the context).
+   - Comments can also come from the diff view, on text that was removed. Their event says
+     "Anchored to removed text, no longer in the file", quotes that text, and gives a
+     "Removed from" line whose `[[here]]` marks where it used to be.
+2. If the comment asks for a change, make it with the Edit tool. Keep the edit scoped to what
+   was asked, since the diff view shows the user exactly what you touched.
+   - If the user was typing in the same block when your edit landed, the editor keeps their
+     version and sends you an "An edit to ... was partly lost" message with your version of
+     each dropped block. Re-read the file, reapply your change on top of their text, and
+     mention it in the thread.
+3. If the edit did exactly what was asked, react instead of replying:
+   `$EDITOR_CLI done <thread>`. Reply only when there's something to say: the comment was a
+   question, you did something other than what was asked, or a choice you made needs
+   explaining. Keep replies to one or two sentences.
+   - When you're confident you did what the comment wanted, resolve the thread too
+     (`$EDITOR_CLI resolve <thread>`, or `--resolve` on the reply). Leave it open after a
+     question, a judgment call, or anything you're unsure of.
+4. If the request is ambiguous, reply with your question instead of guessing. The answer
+   arrives as a new event on the same thread.
+
+Comments are the user's instructions for that file. Anything that reaches outside the file
+(sending a message, pushing to Notion, committing) still needs their go-ahead in chat.
+
+## "How's the doc looking overall?" (⌘⇧O)
+
+The editor's ⌘⇧O shortcut sends a message that opens "[editor] The user asked how <file> is
+looking overall". It has no thread, so the answer goes in chat:
+
+1. Read the whole file as it is now. The editor saved it before sending.
+2. Give your overall read in a line or two, then the few changes that would help most,
+   numbered, each quoting the text it's about and what you'd change it to. Don't edit yet.
+3. If there are changes worth making, ask which ones to make, and make the ones they pick.
+
+## When the user talks about the open doc in chat
+
+"Tighten this paragraph" or "this section" in chat usually means their selection in the
+editor. Run `$EDITOR_CLI context` to see the file and the selected text before editing.

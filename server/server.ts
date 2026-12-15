@@ -1,0 +1,604 @@
+// Kairos editor server: serves the web app, reads and writes local markdown
+// files, keeps local history, stores comments, and relays comments to a
+// watching Claude Code session: through the session's inbox socket (inbox.ts),
+// or over a WebSocket it opened with the Monitor tool (see
+// .claude/skills/editor-watch).
+//
+// Run: bun run lab/editor/server/server.ts   (http://localhost:3070)
+// Local only: binds 127.0.0.1 and rejects cross-origin browser requests.
+
+import type { ServerWebSocket } from "bun";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
+import type { Anchor, Author, ServerEvent, SyncTarget, Thread } from "../shared/types";
+import app from "../web/index.html";
+import { IMAGE_TYPES, MAX_ASSET_BYTES, resolveAsset, saveAsset } from "./assets";
+import * as comments from "./comments";
+import {
+  readInfo,
+  recentFiles,
+  nearFiles,
+  repoMarkdownFiles,
+  resolvePath,
+  setExternalChangeHandler,
+  touchRecent,
+  watch,
+  writeIfUnchanged,
+  displayPath,
+  urlPath,
+} from "./files";
+import { fileCommits, isDirty } from "./git";
+import * as history from "./history";
+import * as pangram from "./pangram";
+import { originGuard } from "./guard";
+import { socketIdentity, Watchers } from "./inbox";
+import { DATA_DIR, EDITOR_DIR, PORT } from "./store";
+import * as sync from "./sync";
+import { versionText } from "./versions";
+
+// The commands a comment tells Claude to run have to reach this server, so a
+// server on another port names it (2026-12-04: a test server on 3071 gave
+// commands that would have gone to the one on 3070).
+const CLI = `${PORT === 3070 ? "" : `EDITOR_PORT=${PORT} `}bun ${join(EDITOR_DIR, "cli.ts")}`;
+const guard = originGuard(PORT);
+
+type WsData = { kind: "editor" } | { kind: "claude"; file: string | null; since: number };
+type EditorSocket = ServerWebSocket<{ kind: "editor" }>;
+type ClaudeSocket = ServerWebSocket<{ kind: "claude"; file: string | null; since: number }>;
+const editors = new Set<EditorSocket>();
+const claudes: ClaudeSocket[] = [];
+// Sessions that registered their inbox socket instead of holding a Monitor open.
+// An inbox message reaches the session labeled as another session's, so it
+// opens by saying where it's from.
+const watchers = new Watchers(
+  join(DATA_DIR, "watchers.json"),
+  `[Kairos editor at localhost:${PORT}] Relayed by the editor server to the session watching this file (the editor-watch skill says how to handle it).`,
+);
+
+// Whether a session watches this file, by either route.
+const watched = (path: string) =>
+  claudes.some((c) => !c.data.file || c.data.file === path) || watchers.watching(path).length > 0;
+
+// What the tabs need to say whether their own file is watched: sessions mostly
+// watch the files they opened, so one count for every tab would be wrong.
+function watchState(): Extract<ServerEvent, { type: "claude" }> {
+  const targets = [...claudes.map((c) => c.data.file), ...watchers.all().map((w) => w.file)];
+  const files = [...new Set(targets.filter((f): f is string => f !== null))];
+  return { type: "claude", all: targets.includes(null), files };
+}
+
+// Latest editor context (open file + selection), for `cli.ts context`.
+let context: { path: string; display: string; selection: string; at: string } | null = null;
+
+function broadcast(ev: ServerEvent): void {
+  const msg = JSON.stringify(ev);
+  for (const ws of editors) ws.send(msg);
+}
+
+function broadcastThreads(path: string): void {
+  broadcast({ type: "threads", path, threads: comments.threadsFor(path) });
+}
+
+function broadcastThreadsFor(threads: Thread[]): void {
+  for (const path of new Set(threads.map((t) => t.path))) broadcastThreads(path);
+}
+
+function broadcastClaude(): void {
+  broadcast(watchState());
+}
+
+// Text for Claude goes to a session watching the file, whichever way it
+// watches: one watching that file before one watching all files (the session
+// that opened a doc has its context), the most recently attached first within
+// each. A session whose inbox has gone is dropped and the next one tried.
+// Returns whether anyone received it.
+async function sendToClaude(path: string, text: string): Promise<boolean> {
+  const targets = [
+    ...claudes
+      .filter((c) => !c.data.file || c.data.file === path)
+      .map((c) => ({
+        exact: c.data.file === path,
+        since: c.data.since,
+        send: async () => (c.send(text), true),
+      })),
+    ...watchers.watching(path).map((w) => ({
+      exact: w.file === path,
+      since: w.since,
+      send: async () => {
+        if (await watchers.send(w, text)) return true;
+        if (watchers.remove(w.socket)) broadcastClaude();
+        return false;
+      },
+    })),
+  ].sort((a, b) => Number(b.exact) - Number(a.exact) || b.since - a.since);
+  for (const t of targets) if (await t.send()) return true;
+  return false;
+}
+
+// The thread is marked delivered before the send is awaited, so nothing that
+// looks for waiting threads meanwhile (a session registering, a Monitor
+// attaching) sends it a second time. It goes back to waiting if nobody got it,
+// unless a reply has put it there, and been sent, since.
+async function deliver(t: Thread): Promise<boolean> {
+  const messages = t.messages.length;
+  const text = comments.formatForClaude(t, displayPath(t.path), CLI);
+  comments.setState(t.id, "delivered");
+  const ok = await sendToClaude(t.path, text);
+  if (!ok) {
+    const now = comments.getThread(t.id);
+    if (now?.state === "delivered" && now.messages.length === messages)
+      comments.setState(t.id, "waiting");
+  }
+  return ok;
+}
+
+// Waiting threads are all queued before any send is awaited, so a session's
+// inbox gets them as one message rather than one every gap.
+const deliverAll = (threads: Thread[]) => Promise.all(threads.map(deliver));
+
+// The editor merged an edit made on disk into unsaved typing and kept its own
+// version of the blocks both had changed (see mergeBlocks). Tells the Claude
+// session watching the file what was dropped, so it doesn't assume its edit
+// landed. Returns whether anyone received it.
+function deliverDropped(path: string, dropped: string[]): Promise<boolean> {
+  const n = dropped.length;
+  const blocks = `block${n === 1 ? "" : "s"}`;
+  return sendToClaude(
+    path,
+    [
+      `[editor] An edit to ${displayPath(path)} was partly lost: the user was typing in the same ${blocks} when it landed on disk, and the editor kept their version of ${n} ${blocks}.`,
+      `If it was yours, re-read the file and reapply it on top of their text. The dropped version of each block:`,
+      ...dropped.map((t, k) => `--- dropped block ${k + 1} ---\n${t}\n--- end ---`),
+    ].join("\n"),
+  );
+}
+
+function pendingThreads(file: string | null): Thread[] {
+  return comments.allThreads().filter((t) => t.state === "waiting" && (!file || t.path === file));
+}
+
+setExternalChangeHandler((path, text, hash) => {
+  const author: Author = watched(path) ? "claude" : "external";
+  const snap = history.addSnapshot(
+    path,
+    text,
+    hash,
+    author,
+    author === "claude" ? "Claude edit" : "Edited outside",
+  );
+  broadcast({ type: "file", path, text, hash, author, snapshot: snap.id });
+  broadcast({ type: "history", path });
+});
+
+const json = (data: unknown, status = 200) => Response.json(data, { status });
+const bad = (msg: string, status = 400) => json({ error: msg }, status);
+
+async function body<T>(req: Request): Promise<T> {
+  return (await req.json()) as T;
+}
+
+function pathParam(url: URL): string | null {
+  return resolvePath(url.searchParams.get("path") ?? "");
+}
+
+function openFile(path: string) {
+  const info = readInfo(path);
+  watch(path, info.hash);
+  touchRecent(path);
+  const last = history.latestSnapshot(path);
+  if (!last || last.hash !== info.hash) {
+    history.addSnapshot(
+      path,
+      info.text,
+      info.hash,
+      last ? "external" : "you",
+      last ? "Changed while closed" : "Opened",
+    );
+  }
+  return info;
+}
+
+async function api(req: Request, url: URL): Promise<Response> {
+  const denied = guard(req);
+  if (denied) return denied;
+  const p = url.pathname;
+  const method = req.method;
+
+  if (p === "/api/status") {
+    if (await watchers.prune()) broadcastClaude();
+    return json({
+      port: PORT,
+      listeners: [
+        ...claudes.map((c) => ({ file: c.data.file, since: c.data.since, via: "monitor" })),
+        ...watchers.all().map((w) => ({
+          file: w.file,
+          since: w.since,
+          via: "inbox",
+          label: w.label,
+        })),
+      ]
+        .sort((a, b) => a.since - b.since)
+        .map((l) => ({ ...l, since: new Date(l.since).toISOString() })),
+      editors: editors.size,
+      pending: pendingThreads(null).length,
+    });
+  }
+
+  if (p === "/api/files") {
+    // `near`: the markdown files beside a file, for "Compare with another file".
+    const near = url.searchParams.get("near");
+    const beside = near ? resolvePath(near) : null;
+    return json({
+      recent: recentFiles(),
+      repo: repoMarkdownFiles(),
+      ...(beside ? { near: nearFiles(beside) } : {}),
+    });
+  }
+
+  // Images referenced by a doc (GET) and images pasted or dropped into one
+  // (POST, raw bytes). See assets.ts.
+  if (p === "/api/asset" && method === "GET") {
+    const doc = resolvePath(url.searchParams.get("doc") ?? "");
+    const file = doc ? resolveAsset(doc, url.searchParams.get("src") ?? "") : null;
+    if (!file) return bad("not a local image");
+    if (!existsSync(file)) return bad(`no such image: ${file}`, 404);
+    return new Response(Bun.file(file), {
+      headers: {
+        "content-type": IMAGE_TYPES[extname(file).toLowerCase()],
+        "cache-control": "no-cache",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+
+  if (p === "/api/asset" && method === "POST") {
+    const doc = resolvePath(url.searchParams.get("doc") ?? "");
+    if (!doc) return bad("not a markdown path");
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_ASSET_BYTES) {
+      return bad("Images over 25 MB aren't supported", 413);
+    }
+    const type = (req.headers.get("content-type") ?? "").split(";")[0].trim();
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    try {
+      return json({ src: saveAsset(doc, url.searchParams.get("name") ?? "image", bytes, type) });
+    } catch (e) {
+      return bad(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  if (p === "/api/file" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    // A typo shouldn't silently open (and then create) an empty file.
+    if (!existsSync(path)) return bad(`no such file: ${path}`, 404);
+    return json(openFile(path));
+  }
+
+  if (p === "/api/file/save" && method === "POST") {
+    const b = await body<{ path: string; text: string; baseHash: string; label?: string }>(req);
+    const path = resolvePath(b.path);
+    if (!path) return bad("not a markdown path");
+    const r = writeIfUnchanged(path, b.text, b.baseHash);
+    if ("conflict" in r) return json({ conflict: r.conflict }, 409);
+    const snap = history.addSnapshot(path, b.text, r.hash, "you", b.label);
+    broadcast({ type: "history", path });
+    return json({ hash: r.hash, snapshot: snap.id });
+  }
+
+  if (p === "/api/merge/dropped" && method === "POST") {
+    const b = await body<{ path: string; dropped: string[] }>(req);
+    const path = resolvePath(b.path);
+    if (!path) return bad("not a markdown path");
+    if (!Array.isArray(b.dropped) || !b.dropped.length) return bad("nothing dropped");
+    return json({ delivered: await deliverDropped(path, b.dropped.map(String)) });
+  }
+
+  // "How's the doc looking overall?" (⌘⇧O): one message to the session
+  // watching the file, answered in its chat. Nothing is stored, so with no
+  // session watching nothing waits for one, and the editor says so.
+  if (p === "/api/ask" && method === "POST") {
+    const b = await body<{ path: string }>(req);
+    const path = resolvePath(b.path);
+    if (!path) return bad("not a markdown path");
+    const text = comments.formatAskForClaude(path, displayPath(path));
+    return json({ delivered: await sendToClaude(path, text) });
+  }
+
+  if (p === "/api/open" && method === "POST") {
+    const b = await body<{ path: string; create?: boolean }>(req);
+    const path = resolvePath(b.path);
+    if (!path) return bad("not a markdown path");
+    if (!existsSync(path)) {
+      if (!b.create) return bad(`no such file: ${path} (pass --create to start a new one)`, 404);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "");
+    }
+    const info = openFile(path);
+    return json({
+      path,
+      url: `http://localhost:${PORT}/?path=${encodeURIComponent(urlPath(info.path)).replace(/%2F/g, "/")}`,
+    });
+  }
+
+  if (p === "/api/history") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    return json({
+      snapshots: history.listSnapshots(path),
+      commits: fileCommits(path),
+      dirty: isDirty(path),
+      beforeLastExternal: history.beforeLastExternal(path)?.id ?? null,
+      beforeClaudeRound: history.beforeClaudeRound(path)?.id ?? null,
+    });
+  }
+
+  if (p === "/api/version") {
+    const path = pathParam(url);
+    const ref = url.searchParams.get("ref") ?? "";
+    if (!path) return bad("not a markdown path");
+    const r = versionText(path, ref);
+    return "error" in r ? bad(r.error, r.status) : json(r);
+  }
+
+  if (p === "/api/threads" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    return json({ threads: comments.threadsFor(path) });
+  }
+
+  if (p === "/api/threads/all") {
+    return json({
+      threads: comments.allThreads().map((t) => ({ ...t, display: displayPath(t.path) })),
+    });
+  }
+
+  if (p === "/api/threads" && method === "POST") {
+    const b = await body<{ path: string; anchor: Anchor; body: string }>(req);
+    const path = resolvePath(b.path);
+    if (!path || !b.body?.trim()) return bad("path and body required");
+    const t = comments.createThread(
+      path,
+      b.anchor,
+      b.body.trim(),
+      history.latestSnapshot(path)?.id,
+    );
+    await deliver(t);
+    broadcastThreads(path);
+    return json({ thread: comments.getThread(t.id) });
+  }
+
+  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done))?$/);
+  if (threadMatch) {
+    const [, id, action] = threadMatch;
+    const existing = comments.getThread(id);
+    if (!existing) return bad(`no thread ${id}`, 404);
+    if (method === "DELETE" && !action) {
+      comments.deleteThread(id);
+      broadcastThreads(existing.path);
+      return json({ ok: true });
+    }
+    if (action === "reply" && method === "POST") {
+      const b = await body<{ body: string; author?: "you" | "claude"; resolve?: boolean }>(req);
+      const author = b.author ?? (req.headers.get("origin") ? "you" : "claude");
+      if (!b.body?.trim()) return bad("body required");
+      const t = comments.addMessage(
+        id,
+        author,
+        b.body.trim(),
+        history.latestSnapshot(existing.path)?.id,
+      )!;
+      if (author === "you") await deliver(t);
+      if (b.resolve) comments.setState(id, "resolved");
+      broadcastThreads(existing.path);
+      return json({ thread: comments.getThread(id) });
+    }
+    if (action === "done" && method === "POST") {
+      comments.markDone(id);
+      broadcastThreads(existing.path);
+      return json({ thread: comments.getThread(id) });
+    }
+    if (action === "state" && method === "POST") {
+      const b = await body<{ state: Thread["state"] }>(req);
+      comments.setState(id, b.state);
+      broadcastThreads(existing.path);
+      return json({ thread: comments.getThread(id) });
+    }
+    if (action === "anchor" && method === "POST") {
+      const b = await body<{ anchor: Anchor }>(req);
+      comments.updateAnchor(id, b.anchor);
+      return json({ ok: true });
+    }
+    if (method === "GET") return json({ thread: existing, display: displayPath(existing.path) });
+  }
+
+  // A Claude Code session registers its inbox socket (cli.ts `open` and
+  // `watch`), or takes it back (`unwatch`). Not for browsers, like /claude/ws.
+  if ((p === "/api/claude/watch" || p === "/api/claude/unwatch") && method === "POST") {
+    if (req.headers.get("origin")) return bad("not for browsers", 403);
+    const b = await body<{ socket: string; token?: string; file?: string; label?: string }>(req);
+    const file = b.file ? resolvePath(b.file) : null;
+    if (b.file && !file) return bad("not a markdown path");
+    if (p === "/api/claude/unwatch") {
+      const removed = watchers.remove(String(b.socket), b.file ? file : undefined);
+      if (removed) broadcastClaude();
+      return json({ removed });
+    }
+    const id = socketIdentity(String(b.socket));
+    if ("error" in id) return bad(id.error);
+    watchers.add({
+      socket: b.socket,
+      ...id,
+      token: b.token ? String(b.token) : undefined,
+      file,
+      since: Date.now(),
+      label: String(b.label ?? "").slice(0, 80),
+    });
+    broadcastClaude();
+    const pending = pendingThreads(file);
+    await deliverAll(pending);
+    broadcastThreadsFor(pending);
+    return json({ file, pending: pending.length });
+  }
+
+  if (p === "/api/context") {
+    if (method === "POST") {
+      const b = await body<{ path: string; selection: string }>(req);
+      const path = resolvePath(b.path);
+      if (path)
+        context = {
+          path,
+          display: displayPath(path),
+          selection: b.selection,
+          at: new Date().toISOString(),
+        };
+      return json({ ok: true });
+    }
+    return json({ context });
+  }
+
+  if (p === "/api/pangram" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    return json(pangram.pangramFor(path));
+  }
+
+  if (p === "/api/pangram" && method === "POST") {
+    const b = await body<{
+      path: string;
+      text: string;
+      scope: "doc" | "selection";
+      auto?: boolean;
+    }>(req);
+    const path = resolvePath(b.path);
+    if (!path) return bad("not a markdown path");
+    if (b.scope === "doc") {
+      const r = await pangram.check(path, b.text, b.auto === true);
+      if ("error" in r) return bad(r.error, 502);
+      // Other tabs on the file get the result too, so they don't re-check.
+      if ("file" in r && !r.reused) broadcast({ type: "pangram", path, file: r.file });
+      return json(r);
+    }
+    const r = await pangram.checkSelection(b.text);
+    if ("error" in r) return bad(r.error, 502);
+    return json({ result: r });
+  }
+
+  if (p === "/api/pangram/excluded" && method === "POST") {
+    const b = await body<{ path: string; excluded: string[] }>(req);
+    const path = resolvePath(b.path);
+    if (!path) return bad("not a markdown path");
+    return json(pangram.setExcluded(path, b.excluded));
+  }
+
+  if (p === "/api/sync" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    return json({ links: sync.linksFor(path) });
+  }
+
+  const syncMatch = p.match(/^\/api\/sync\/(link|unlink|preview|push)$/);
+  if (syncMatch && method === "POST") {
+    const b = await body<{ path: string; target: SyncTarget; url?: string; force?: boolean }>(req);
+    const path = resolvePath(b.path);
+    if (!path || (b.target !== "notion" && b.target !== "gdoc"))
+      return bad("path and target required");
+    try {
+      if (syncMatch[1] === "link")
+        return json({ link: await sync.link(path, b.target, b.url ?? "") });
+      if (syncMatch[1] === "unlink") {
+        sync.unlink(path, b.target);
+        return json({ ok: true });
+      }
+      const text = readInfo(path).text;
+      if (syncMatch[1] === "preview") return json(await sync.preview(path, b.target, text));
+      const snap = history.addSnapshot(
+        path,
+        text,
+        readInfo(path).hash,
+        "you",
+        b.target === "notion" ? "Pushed to Notion" : "Pushed to Google Doc",
+      );
+      const link = await sync.push(path, b.target, text, { force: b.force, snapshot: snap.id });
+      broadcast({ type: "history", path });
+      return json({ link });
+    } catch (e) {
+      return bad(e instanceof Error ? e.message : String(e), 502);
+    }
+  }
+
+  return bad("not found", 404);
+}
+
+const server = Bun.serve({
+  port: PORT,
+  hostname: "127.0.0.1",
+  idleTimeout: 240,
+  development: process.env.NODE_ENV === "production" ? false : { hmr: true, console: true },
+  routes: {
+    "/": app,
+    "/api/*": (req) => api(req, new URL(req.url)),
+    "/ws": (req, srv) => {
+      const denied = guard(req);
+      if (denied) return denied;
+      return srv.upgrade(req, { data: { kind: "editor" } satisfies WsData })
+        ? undefined
+        : bad("upgrade failed");
+    },
+    "/claude/ws": (req, srv) => {
+      // Claude's Monitor tool connects without an Origin; browsers always send one.
+      if (req.headers.get("origin")) return bad("not for browsers", 403);
+      const url = new URL(req.url);
+      const file = url.searchParams.get("file") ? resolvePath(url.searchParams.get("file")!) : null;
+      return srv.upgrade(req, {
+        data: { kind: "claude", file, since: Date.now() } satisfies WsData,
+      })
+        ? undefined
+        : bad("upgrade failed");
+    },
+  },
+  fetch() {
+    return new Response("not found", { status: 404 });
+  },
+  websocket: {
+    data: {} as WsData,
+    open(ws) {
+      if (ws.data.kind === "editor") {
+        editors.add(ws as unknown as EditorSocket);
+        ws.send(JSON.stringify(watchState() satisfies ServerEvent));
+        return;
+      }
+      const c = ws as unknown as ClaudeSocket;
+      claudes.push(c);
+      const pending = pendingThreads(c.data.file);
+      c.send(
+        [
+          `[editor] Connected. Watching comments on ${c.data.file ? displayPath(c.data.file) : "all files"}.`,
+          pending.length
+            ? `${pending.length} comment(s) already waiting, sent next.`
+            : "No comments waiting. New comments and replies arrive as events.",
+        ].join(" "),
+      );
+      void deliverAll(pending);
+      broadcastClaude();
+    },
+    message(ws, msg) {
+      if (ws.data.kind === "claude" && String(msg).trim() === "ping") ws.send("pong");
+    },
+    close(ws) {
+      if (ws.data.kind === "editor") editors.delete(ws as unknown as EditorSocket);
+      else {
+        const i = claudes.indexOf(ws as unknown as ClaudeSocket);
+        if (i >= 0) claudes.splice(i, 1);
+        broadcastClaude();
+      }
+    },
+  },
+});
+
+// A session that ended leaves its registration behind. Nothing says so until a
+// post fails, so the "Claude watching" mark is re-checked now and then.
+setInterval(async () => {
+  if (watchers.all().length && (await watchers.prune())) broadcastClaude();
+}, 60_000).unref();
+
+console.log(`Kairos editor running at http://localhost:${server.port}`);

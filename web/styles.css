@@ -1,0 +1,1928 @@
+:root {
+  --bg: #ffffff;
+  --bg-soft: #f7f7f5;
+  --bg-hover: #efefed;
+  --bg-active: #e8e8e5;
+  --text: #37352f;
+  --text-soft: #6b6a66;
+  --text-muted: #9b9a97;
+  --border: #e9e9e7;
+  --border-strong: #d6d6d3;
+  --accent: #2383e2;
+  --accent-soft: #e7f1fb;
+  --ins-bg: #dcf5e3;
+  --ins-text: #146c2e;
+  --del-bg: #fde4e1;
+  --del-text: #a4262c;
+  --comment: #fbe9a6;
+  --comment-active: #f7d56a;
+  --flash: #fff4c2;
+  --find: rgba(255, 150, 50, 0.28);
+  --find-current: #ff9632;
+  --green: #1f9d55;
+  --amber: #c27c0e;
+  --red: #d44c47;
+  --shadow: 0 1px 2px rgba(15, 15, 15, 0.06), 0 6px 24px rgba(15, 15, 15, 0.1);
+  --font:
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #191919;
+    --bg-soft: #202020;
+    --bg-hover: #2a2a2a;
+    --bg-active: #333333;
+    --text: #e6e6e4;
+    --text-soft: #a8a8a4;
+    --text-muted: #777773;
+    --border: #2f2f2f;
+    --border-strong: #3d3d3d;
+    --accent: #529cca;
+    --accent-soft: #1d2c3a;
+    --ins-bg: #1c3a26;
+    --ins-text: #7ed49a;
+    --del-bg: #45201e;
+    --del-text: #f29d98;
+    --comment: #4a3f14;
+    --comment-active: #6b5a16;
+    --flash: #3d3614;
+    --find: rgba(255, 150, 50, 0.3);
+    --find-current: rgba(255, 150, 50, 0.75);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.45);
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.small {
+  font-size: 12px;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.spacer {
+  flex: 1;
+}
+
+kbd {
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+/* ---- Layout ------------------------------------------------------------- */
+
+.app {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  /* One row the height of the window. An auto row grows to fit a long diff,
+     and then the page scrolls instead of .doc-scroll, taking the top bar with it. */
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+
+.app.no-sidebar {
+  grid-template-columns: 1fr;
+}
+
+.sidebar {
+  background: var(--bg-soft);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 10px 8px 24px;
+  font-size: 13.5px;
+}
+
+.side-brand {
+  font-weight: 600;
+  padding: 6px 8px 10px;
+  cursor: pointer;
+}
+
+.side-section {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 14px 8px 4px;
+}
+
+.outline-item,
+.side-file {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-soft);
+}
+
+.outline-item:hover,
+.side-file:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.side-file.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.outline-item.l1 {
+  color: var(--text);
+}
+.outline-item.l2 {
+  padding-left: 18px;
+}
+.outline-item.l3 {
+  padding-left: 30px;
+  font-size: 12.5px;
+}
+.outline-item.l4,
+.outline-item.l5,
+.outline-item.l6 {
+  padding-left: 42px;
+  font-size: 12.5px;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  min-height: 46px;
+  font-size: 13.5px;
+}
+
+.crumb {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+  min-width: 80px;
+  flex-shrink: 1;
+}
+
+/* The word count beside the file name (components/WordCount.tsx); a click
+   switches it to characters. */
+.word-count {
+  border: 0;
+  background: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.word-count:hover {
+  background: var(--bg-hover);
+  color: var(--text-soft);
+}
+
+.save-state {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.save-state.s-error {
+  color: var(--red);
+}
+
+.content {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.doc-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+
+.doc-scroll {
+  flex: 1;
+  overflow-y: auto;
+  position: relative;
+  /* Layout below reacts to the space actually available (sidebar and
+     history drawer included), not the window width. */
+  container-type: inline-size;
+}
+
+/* ---- Buttons ------------------------------------------------------------ */
+
+.btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--accent);
+}
+.btn.ghost {
+  border-color: transparent;
+  background: none;
+}
+.btn.ghost:hover:not(:disabled),
+.btn.ghost.on {
+  background: var(--bg-hover);
+}
+.btn.danger {
+  color: var(--red);
+}
+.btn.small {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.icon-btn {
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--text-soft);
+}
+.icon-btn:hover {
+  background: var(--bg-hover);
+}
+
+.kbd-btn {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.segmented {
+  display: flex;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+}
+.segmented button {
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  padding: 3px 10px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.segmented button.on {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.count-chip {
+  font-size: 12px;
+  background: var(--comment);
+  border-radius: 10px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.pill-wrap,
+.pop-anchor {
+  position: relative;
+}
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.pill.on .dot {
+  background: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 25%, transparent);
+}
+
+.pg-badge {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.pg-badge.v-human {
+  color: var(--green);
+}
+.pg-badge.v-mixed {
+  color: var(--amber);
+}
+.pg-badge.v-ai {
+  color: var(--red);
+}
+.pg-badge.stale {
+  border-style: dashed;
+  opacity: 0.75;
+}
+
+/* ---- Popovers, drawers, dialogs ----------------------------------------- */
+
+.popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 320px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13.5px;
+}
+
+.pop-title {
+  font-weight: 600;
+}
+
+.pop-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pop-actions.right {
+  justify-content: flex-end;
+}
+
+.pg-summary {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.verdict {
+  font-weight: 600;
+  font-size: 16px;
+}
+.verdict.v-human {
+  color: var(--green);
+}
+.verdict.v-mixed {
+  color: var(--amber);
+}
+.verdict.v-ai {
+  color: var(--red);
+}
+
+.sparkline .spark-line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.sparkline .spark-base {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.pg-exclude summary {
+  cursor: pointer;
+  color: var(--text-soft);
+}
+.pg-auto {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.pg-exclude label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 0;
+  font-size: 13px;
+}
+
+.note {
+  background: var(--bg-soft);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+
+.warn {
+  background: color-mix(in srgb, var(--amber) 12%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.remote-diff {
+  max-height: 260px;
+  overflow: auto;
+  margin-top: 8px;
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 4px 12px;
+}
+
+.sync-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.sync-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.sync-title {
+  font-weight: 500;
+}
+.sync-link-form {
+  display: flex;
+  gap: 6px;
+}
+.sync-link-form input,
+.bubble-link input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--bg);
+}
+
+.claude-pop p {
+  margin: 0;
+}
+.copy-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.copy-row code {
+  flex: 1;
+  font-size: 12px;
+  background: var(--bg-soft);
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+
+.drawer {
+  width: 320px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-soft);
+  overflow-y: auto;
+  padding: 10px;
+  font-size: 13px;
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 6px;
+}
+.drawer-section {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 12px 6px 4px;
+}
+.hist-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.hist-row:hover,
+.hist-row.active {
+  background: var(--bg-hover);
+}
+.hist-row.active {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.hist-main {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 5px 6px;
+}
+.hist-subject {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Commit titles get two lines: the drawer is narrow, and the end of the subject is
+   what tells the commits apart. The hash is in the tooltip. */
+.hist-subject.wrap {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.hist-row .btn {
+  visibility: hidden;
+}
+.hist-row:hover .btn {
+  visibility: visible;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot.author-you {
+  background: var(--accent);
+}
+.dot.author-claude {
+  background: #d97757;
+}
+.dot.author-external {
+  background: var(--text-muted);
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 15, 15, 0.3);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+}
+
+.palette {
+  width: min(620px, 92vw);
+  background: var(--bg);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.palette input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 14px 16px;
+  font-size: 15px;
+  outline: none;
+  background: var(--bg);
+}
+.pal-list {
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 6px;
+}
+.pal-item {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.pal-item.active {
+  background: var(--bg-hover);
+}
+.pal-item {
+  min-width: 0;
+}
+.pal-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.pal-detail {
+  flex: 1 1 0;
+  min-width: 100px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pal-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.pal-empty {
+  padding: 12px;
+  color: var(--text-muted);
+}
+
+.dialog {
+  width: min(680px, 94vw);
+  max-height: 80vh;
+  overflow-y: auto;
+  background: var(--bg);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 14px;
+}
+.dialog p {
+  margin: 0;
+}
+.dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.report {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg-soft);
+  padding: 10px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  margin: 0;
+}
+.force {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--red);
+}
+
+.toasts {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 120;
+  align-items: center;
+}
+.toast {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: #2f2f2f;
+  color: #f1f1ef;
+  padding: 8px 10px 8px 14px;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
+  max-width: min(720px, 92vw);
+}
+.toast.error {
+  background: #7d2420;
+}
+.toast .btn {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: transparent;
+  color: inherit;
+}
+.toast-x {
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.6;
+  font-size: 16px;
+}
+
+/* ---- Document ----------------------------------------------------------- */
+
+/* The document column never changes for comments: 740px, centered. Cards
+   sit in the space to its right, or, when there isn't room, collapse to
+   markers in the right gutter and open as an overlay (Jesse, 2026-09-27:
+   cards used to squeeze and shift the text). */
+.doc-grid {
+  position: relative;
+  max-width: 804px;
+  margin: 0 auto;
+  padding: 48px 32px 30vh;
+}
+
+.doc-col {
+  min-width: 0;
+  width: 100%;
+}
+
+.margin-col {
+  position: absolute;
+  top: 48px;
+  left: calc(100% - 8px);
+  width: 280px;
+}
+
+.margin-col.narrow {
+  left: auto;
+  right: 4px;
+  width: 24px;
+}
+.margin-col.narrow .card-slot {
+  left: auto;
+  right: 0;
+}
+.margin-col.narrow .card-slot.open {
+  width: min(300px, calc(100cqw - 32px));
+  z-index: 30;
+}
+
+@container (max-width: 720px) {
+  .doc-grid {
+    padding: 28px 20px 30vh;
+  }
+  .margin-col {
+    top: 28px;
+  }
+}
+
+.doc,
+.diff,
+.home {
+  line-height: 1.65;
+  font-size: 16px;
+  outline: none;
+}
+
+.doc > * + *,
+.diff-row + .diff-row {
+  margin-top: 0.15em;
+}
+
+/* Roomier gaps between paragraphs, closer to Notion (Jesse, 2026-09-27). */
+.doc p,
+.diff p {
+  margin: 0.75em 0;
+}
+
+/* Headings a step larger than Notion's, with more room above them (Jesse,
+   2026-09-27: h3 read as barely bigger than body text). Margins are in the
+   heading's own em, so bigger headings get proportionally more space. */
+.doc h1,
+.diff h1 {
+  font-size: 2.1em;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 1.4em 0 0.3em;
+}
+.doc h2,
+.diff h2 {
+  font-size: 1.6em;
+  font-weight: 650;
+  line-height: 1.3;
+  margin: 1.5em 0 0.3em;
+}
+.doc h3,
+.diff h3 {
+  font-size: 1.32em;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 1.4em 0 0.25em;
+}
+.doc h4,
+.doc h5,
+.doc h6,
+.diff h4 {
+  font-size: 1.12em;
+  font-weight: 600;
+  margin: 1.3em 0 0.2em;
+}
+.doc > :first-child,
+.diff > :first-child h1 {
+  margin-top: 0;
+}
+
+.doc ul,
+.doc ol {
+  padding-left: 1.6em;
+  margin: 0.2em 0;
+}
+.doc li {
+  margin: 0.1em 0;
+}
+.doc li > p {
+  margin: 0.1em 0;
+}
+.doc li::marker {
+  color: var(--text-soft);
+}
+
+.doc ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+/* A task item lays out like a bullet (Jesse, 2026-10-28: tight task lists read
+   as loose, with the text below its checkbox). The checkbox sits in the left
+   padding, one text line tall so it centers on the first line, and the blocks
+   flow as in a bullet, so their margins collapse into the item's the same way.
+   They need the bullets' paragraph spacing spelled out, since `.doc li > p`
+   doesn't reach into the div. Child combinators throughout, so a plain bullet
+   list nested in a task keeps its own layout. */
+.doc ul[data-type="taskList"] > li {
+  position: relative;
+  padding-left: 28px;
+}
+.doc ul[data-type="taskList"] > li > label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 1lh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.doc ul[data-type="taskList"] > li > label > input {
+  margin: 0;
+}
+.doc ul[data-type="taskList"] > li > div > p {
+  margin: 0.1em 0;
+}
+.doc ul[data-type="taskList"] > li[data-checked="true"] > div > p {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+/* Toggles (web/editor/toggle.ts). The arrow sits in a gutter left of the
+   title, as in Notion, and the body lines up with the title. */
+.doc .toggle {
+  position: relative;
+  padding-left: 1.65em;
+  margin: 0.35em 0;
+}
+.doc .toggle-btn {
+  position: absolute;
+  left: 0;
+  top: 0.18em;
+  width: 1.3em;
+  height: 1.3em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.doc .toggle-btn:hover {
+  background: var(--bg-hover);
+}
+.doc .toggle-btn svg {
+  transition: transform 0.12s ease;
+}
+.doc .toggle.is-open > .toggle-btn svg {
+  transform: rotate(90deg);
+}
+.doc .toggle-summary {
+  display: block;
+  margin: 0;
+  padding: 0.15em 0;
+}
+.doc .toggle:not(.is-open) > .toggle-body > .toggle-content {
+  display: none;
+}
+.doc .toggle-content > :first-child {
+  margin-top: 0.2em;
+}
+.doc .toggle-content > :last-child {
+  margin-bottom: 0.2em;
+}
+.doc .toggle.empty-summary > .toggle-body > .toggle-summary::before,
+.doc .toggle.empty-body > .toggle-body > .toggle-content > p:only-child::before {
+  content: "Toggle";
+  color: var(--text-muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.doc .toggle.empty-body > .toggle-body > .toggle-content > p:only-child::before {
+  content: "Empty toggle";
+}
+
+.doc blockquote {
+  border-left: 3px solid var(--text);
+  margin: 0.4em 0;
+  padding: 0 0 0 14px;
+}
+
+.doc code,
+.diff code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  background: color-mix(in srgb, var(--red) 8%, var(--bg-soft));
+  color: color-mix(in srgb, var(--red) 70%, var(--text));
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+}
+
+.doc pre,
+.diff pre.code-block {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.5;
+  background: var(--bg-soft);
+  border-radius: 6px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  margin: 0.5em 0;
+  white-space: pre-wrap;
+}
+.doc pre code {
+  background: none;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+}
+
+.doc a,
+.diff a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent);
+  text-underline-offset: 2px;
+}
+
+.doc hr,
+.diff hr {
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  margin: 1.2em 0;
+}
+
+.doc table,
+.diff table {
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  width: 100%;
+  font-size: 14.5px;
+  table-layout: fixed;
+}
+.doc th,
+.doc td,
+.diff th,
+.diff td {
+  border: 1px solid var(--border-strong);
+  padding: 5px 9px;
+  vertical-align: top;
+  text-align: left;
+}
+.doc th,
+.diff th {
+  background: var(--bg-soft);
+  font-weight: 600;
+}
+.doc td > p,
+.doc th > p {
+  margin: 0;
+}
+.doc .selectedCell {
+  background: var(--accent-soft);
+}
+
+.doc img {
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+/* Images show their alt text as a caption (it becomes the Notion caption). */
+.doc .img-figure {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+.doc .img-figure img {
+  display: block;
+  height: auto;
+}
+/* A paragraph holding only images shows them side by side, as columns do in Notion
+   (the Notion push turns it into a columns block). */
+.doc p:has(> .img-figure ~ .img-figure) {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.doc p:has(> .img-figure ~ .img-figure) > .img-figure {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.doc .img-caption {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  text-align: center;
+}
+.doc .img-caption.no-caption {
+  font-style: italic;
+  opacity: 0.6;
+}
+/* A comment on an image outlines it instead of tinting text. */
+.doc .img-figure.cm-hl {
+  background: none;
+  border-bottom: 0;
+}
+.doc .img-figure.cm-hl img {
+  outline: 3px solid color-mix(in srgb, var(--amber) 70%, transparent);
+  outline-offset: 2px;
+}
+.bubble-caption input {
+  width: 360px;
+}
+
+.raw-block {
+  position: relative;
+  background: var(--bg-soft);
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  margin: 0.4em 0;
+}
+.raw-block pre {
+  margin: 0;
+  background: none;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.raw-kind {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.raw-inline {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  color: var(--text-soft);
+  background: var(--bg-soft);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.doc p.is-editor-empty:first-child::before,
+.doc .is-empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.doc .is-empty:not(.is-editor-empty):not(:focus-within)::before {
+  content: none;
+}
+
+.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  border-radius: 4px;
+}
+
+/* Decorations */
+.cm-hl {
+  background: var(--comment);
+  border-bottom: 2px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  cursor: pointer;
+}
+.cm-hl.active {
+  background: var(--comment-active);
+}
+.cm-hl.resolved {
+  background: none;
+  border-bottom-style: dotted;
+}
+/* A comment on removed text (made in the diff view): a small mark where the
+   text used to be. */
+.cm-removed {
+  display: inline-block;
+  width: 5px;
+  height: 1.05em;
+  margin: 0 2px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--comment);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--amber) 70%, transparent);
+  cursor: pointer;
+}
+.cm-removed.active {
+  background: var(--comment-active);
+}
+.cm-removed.resolved {
+  background: none;
+}
+/* ⌘F (components/FindBar.tsx): matches in the editor are decorations, in the
+   diff views CSS highlights. */
+.find-bar {
+  position: absolute;
+  top: 10px;
+  right: 22px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 4px 4px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.find-bar input {
+  width: 210px;
+  border: 0;
+  outline: none;
+  background: none;
+  padding: 3px 0;
+}
+.find-count {
+  min-width: 70px;
+  padding: 0 8px;
+  text-align: right;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.find-count.none {
+  color: var(--red);
+}
+.find-bar .icon-btn {
+  padding: 2px 7px;
+}
+.find-bar .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+.find-hit {
+  background: var(--find);
+  border-radius: 2px;
+}
+.find-hit.find-current {
+  background: var(--find-current);
+}
+/* A raw block matched on its source: the whole block is the match. */
+.raw-block.find-hit {
+  outline: 2px solid var(--find);
+}
+.raw-block.find-hit.find-current {
+  outline-color: var(--find-current);
+}
+::highlight(find-hit) {
+  background-color: var(--find);
+}
+::highlight(find-current) {
+  background-color: var(--find-current);
+}
+
+/* Comment highlights in the diff views (CSS Custom Highlight API). */
+::highlight(diff-cm) {
+  background-color: var(--comment);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+::highlight(diff-cm-active) {
+  background-color: var(--comment-active);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+::highlight(diff-cm-resolved) {
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+.removed-quote {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.removed-quote del {
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+.pg {
+  border-radius: 2px;
+}
+.pg-excluded {
+  opacity: 0.38;
+}
+.flash {
+  animation: flash 2.6s ease-out;
+  border-radius: 4px;
+}
+@keyframes flash {
+  0%,
+  35% {
+    background: var(--flash);
+    box-shadow:
+      -8px 0 0 var(--flash),
+      8px 0 0 var(--flash);
+  }
+  100% {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+/* Bubble menu and slash menu */
+.bubble {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 3px;
+  font-size: 13px;
+}
+.bubble button {
+  border: 0;
+  background: none;
+  padding: 4px 8px;
+  border-radius: 5px;
+  min-width: 28px;
+}
+.bubble button:hover,
+.bubble button.on {
+  background: var(--bg-hover);
+}
+.bubble button.on {
+  color: var(--accent);
+}
+.bubble-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 3px;
+}
+.bubble-link {
+  display: flex;
+  width: 280px;
+}
+
+.slash-menu {
+  position: absolute;
+  z-index: 60;
+  width: 240px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 4px;
+  font-size: 14px;
+}
+.slash-item {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 6px 10px;
+  border-radius: 5px;
+  text-align: left;
+}
+.slash-item.active {
+  background: var(--bg-hover);
+}
+.slash-hint {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.slash-empty {
+  padding: 8px 10px;
+  color: var(--text-muted);
+}
+
+/* The block handle and its menu (web/editor/handle.ts), as in Notion: "+" and
+   a grip in the gutter beside the hovered block. */
+.block-handle {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  user-select: none;
+}
+.block-handle > * {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.block-handle > *:hover {
+  background: var(--bg-hover);
+  color: var(--text-soft);
+}
+.block-handle .block-grip {
+  width: 18px;
+  cursor: grab;
+}
+/* The toolbar's "Turn into" button and its list. */
+.bubble-kind {
+  position: relative;
+}
+.bubble-kind > button {
+  white-space: nowrap;
+}
+.bubble-kinds {
+  top: calc(100% + 6px);
+  left: -4px;
+}
+.bubble-kinds .slash-item.on {
+  color: var(--accent);
+}
+.block-menu {
+  max-height: min(460px, calc(100vh - 16px));
+}
+.block-menu-title {
+  padding: 6px 10px 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.block-menu .slash-item.on {
+  color: var(--accent);
+}
+.doc .block-picked {
+  background: var(--accent-soft);
+  border-radius: 4px;
+}
+
+/* ---- Comment margin ------------------------------------------------------ */
+
+.card-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  transition: top 0.15s ease;
+}
+
+.thread-card {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.thread-card.active {
+  cursor: default;
+  box-shadow: var(--shadow);
+  border-color: var(--border-strong);
+}
+.thread-card.resolved {
+  opacity: 0.6;
+}
+/* Resolve button: a check mark in the top-right corner that fills in on
+   hover and when the thread is resolved. */
+.resolve-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+.resolve-btn:hover {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 18%, var(--bg));
+  color: var(--green);
+}
+.resolve-btn.on {
+  border-color: var(--green);
+  background: var(--green);
+  color: white;
+}
+/* Claude's done reaction, like a chat reaction under the messages. */
+.reaction {
+  align-self: flex-start;
+  font-size: 11.5px;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--green) 30%, transparent);
+  border-radius: 10px;
+  padding: 0 7px;
+}
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.msg-author {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.avatar.you {
+  background: var(--bg-active);
+  color: var(--text-soft);
+}
+.avatar.claude {
+  color: #d97757;
+}
+.comment-marker {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--amber);
+  font-size: 11px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.comment-marker.done {
+  color: var(--green);
+}
+.comment-marker:hover {
+  background: var(--bg-hover);
+}
+.marker-count {
+  color: var(--text-soft);
+}
+.msg.claude .msg-author {
+  color: #d97757;
+}
+.msg-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* Reply box with a small send button inside its bottom-right corner. */
+.composer {
+  position: relative;
+  margin-top: 8px;
+}
+.thread-card.new .composer {
+  margin-top: 0;
+}
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  resize: none;
+  overflow-y: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 6px 34px 6px 8px;
+  background: var(--bg);
+  outline: none;
+  line-height: 1.4;
+}
+.composer textarea:focus {
+  border-color: var(--accent);
+}
+.send-btn {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: white;
+  font-size: 13px;
+  line-height: 22px;
+  padding: 0;
+}
+.send-btn:disabled {
+  background: var(--bg-active);
+  color: var(--text-muted);
+  cursor: default;
+}
+
+/* ---- Diff ---------------------------------------------------------------- */
+
+.diff-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft);
+  font-size: 13px;
+}
+.diff-bar select {
+  max-width: 340px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.diff-wrap {
+  position: relative;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 36px 32px 30vh;
+}
+.diff-wrap.split {
+  max-width: 1400px;
+}
+.diff-wrap > .margin-col {
+  top: 36px;
+}
+/* The selection's Comment button. */
+.diff-bubble {
+  position: fixed;
+  z-index: 40;
+}
+/* Blocks you can click to edit, and the one being edited. */
+.diff.editable [data-edit] {
+  cursor: text;
+}
+.block-edit-host {
+  min-width: 0;
+}
+.diff .block-edit {
+  outline: none;
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+  padding: 0 6px;
+  margin: 0 -6px;
+}
+.diff .block-edit > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+@container (max-width: 720px) {
+  .diff-wrap > .margin-col {
+    top: 28px;
+  }
+}
+
+.diff-row {
+  position: relative;
+  border-radius: 6px;
+}
+.diff-row.split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+}
+.split-cell {
+  min-width: 0;
+  position: relative;
+}
+.diff-row.split.mod .split-cell.old,
+.diff-row.split.del .split-cell.old {
+  background: color-mix(in srgb, var(--del-bg) 45%, transparent);
+  border-radius: 6px;
+  padding: 0 8px;
+}
+.diff-row.split.mod .split-cell.new,
+.diff-row.split.ins .split-cell.new {
+  background: color-mix(in srgb, var(--ins-bg) 45%, transparent);
+  border-radius: 6px;
+  padding: 0 8px;
+}
+.diff ins {
+  background: var(--ins-bg);
+  color: var(--ins-text);
+  text-decoration: none;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.diff del {
+  background: var(--del-bg);
+  color: var(--del-text);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--del-text) 60%, transparent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.diff .d-ins {
+  background: var(--ins-bg);
+  border-radius: 5px;
+  padding: 1px 6px;
+  margin-left: -6px;
+  margin-right: -6px;
+}
+.diff .d-del {
+  background: var(--del-bg);
+  color: var(--del-text);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--del-text) 45%, transparent);
+  border-radius: 5px;
+  padding: 1px 6px;
+  margin-left: -6px;
+  margin-right: -6px;
+}
+.diff-row.split .d-ins,
+.diff-row.split .d-del {
+  background: none;
+  margin: 0;
+  padding: 0;
+}
+.diff .gap {
+  min-height: 1.2em;
+}
+.d-item {
+  display: flex;
+  gap: 8px;
+  margin: 0.1em 0;
+}
+.d-marker {
+  color: var(--text-soft);
+  min-width: 1.1em;
+  text-align: right;
+  flex-shrink: 0;
+}
+.in-quote {
+  border-left: 3px solid var(--text);
+  padding-left: 14px;
+}
+.code-line {
+  display: block;
+}
+.code-line.line-ins {
+  background: var(--ins-bg);
+}
+.code-line.line-del {
+  background: var(--del-bg);
+  text-decoration: line-through;
+}
+
+.diff-fold {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  padding: 6px 0;
+  margin: 6px 0;
+  border-top: 1px dashed var(--border-strong);
+  border-bottom: 1px dashed var(--border-strong);
+  text-align: center;
+}
+.diff-fold:hover {
+  color: var(--text);
+  background: var(--bg-soft);
+}
+
+.undo-btn {
+  position: absolute;
+  right: -76px;
+  top: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 1px 8px;
+  font-size: 12px;
+  color: var(--text-soft);
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.diff-row:hover .undo-btn {
+  opacity: 1;
+}
+.undo-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.diff-row.split .undo-btn {
+  right: 4px;
+  top: 4px;
+  z-index: 2;
+}
+/* With comment cards in the margin, Undo shrinks to an icon in the gap
+   between the text and the cards. */
+.diff-wrap.with-cards .diff-row:not(.split) .undo-btn {
+  right: -25px;
+  padding: 0 4px;
+}
+
+.diff-empty,
+.empty {
+  color: var(--text-muted);
+  padding: 60px;
+  text-align: center;
+}
+.view-error-detail {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  margin: 8px 0 16px;
+}
+
+/* ---- Raw mode and home --------------------------------------------------- */
+
+.raw-wrap {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  height: 100%;
+}
+.raw-host {
+  position: relative;
+}
+.raw-editor {
+  display: block;
+  width: 100%;
+  min-height: calc(100vh - 140px);
+  border: 0;
+  outline: none;
+  resize: none;
+  /* Set explicitly, so the ⌘F overlay (.raw-marks) wraps exactly as the textarea does. */
+  padding: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  background: var(--bg);
+}
+.raw-marks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: transparent;
+  background: none;
+  pointer-events: none;
+}
+.raw-marks mark {
+  color: transparent;
+  background: var(--find);
+  border-radius: 2px;
+}
+.raw-marks mark.find-current {
+  background: color-mix(in srgb, var(--find-current) 55%, transparent);
+}
+
+.home {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 72px 32px;
+}
+.home h1 {
+  font-size: 2em;
+  margin: 0 0 0.3em;
+}
+.home h3 {
+  margin: 2em 0 0.4em;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.home-file {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.home-file:hover {
+  background: var(--bg-hover);
+}
