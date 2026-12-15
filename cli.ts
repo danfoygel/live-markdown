@@ -50,7 +50,7 @@ async function ensureServer(): Promise<void> {
   mkdirSync(join(DIR, "data"), { recursive: true });
   const log = openSync(join(DIR, "data", "server.log"), "a");
   const proc = Bun.spawn(["bun", join(DIR, "server", "server.ts")], {
-    cwd: join(DIR, "..", ".."),
+    cwd: process.cwd(),
     stdio: ["ignore", log, log],
     env: { ...process.env, NODE_ENV: "production" },
   });
