@@ -10,8 +10,8 @@ Written 2026-12-22 from a claude.ai chat.
   committed with the doc (`server/comments.ts`). Docs outside a repo still use `data/comments/`.
 - **Done:** inbox spike (`spike/inbox-send.mjs`). Delivery to a busy session and waking an idle
   one both work on v2.1.332. `server/inbox.ts` sends the same lines.
-- **Done:** the user's direct edits reach Claude as a diff after a pause (`server/edits.ts`,
-  `EDITOR_EDIT_QUIET_MS`, default 20 s; `EDITOR_EDIT_MAX_WAIT_MS`, default 120 s).
+- **Done:** the user's direct edits reach Claude as a diff once they leave the paragraph (`server/edits.ts`,
+  fallback `EDITOR_EDIT_QUIET_MS`, default 2 min; `EDITOR_EDIT_MAX_WAIT_MS`, default 5 min).
 - **Done:** Claude can start threads (`cli.ts comment`, `server/quoteAnchor.ts`).
 - Both patches were tested end to end against a live session, including typing in the editor.
 

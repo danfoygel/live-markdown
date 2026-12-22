@@ -207,6 +207,27 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
   const flippedRef = useRef<readonly number[] | undefined>(undefined);
   const [, setToggleTick] = useState(0);
 
+  // The paragraphs (text blocks, by start position, mapped through every
+  // change) the user typed in since their edits last went to Claude. Once the
+  // cursor is in none of them, or the editor loses focus, the edits are saved
+  // and the server sends them on (server/edits.ts): Claude sees a paragraph
+  // when the user has moved on from it, not while they're mid-sentence.
+  const editedBlocks = useRef<number[]>([]);
+  const blockStart = (ed: Editor) => {
+    const $h = ed.state.selection.$head;
+    return $h.parent.isTextblock ? $h.start() : -1;
+  };
+  const sendEdits = async () => {
+    if (!editedBlocks.current.length) return;
+    editedBlocks.current = [];
+    // Their last keystrokes go to disk first, so the diff has them.
+    for (let i = 0; i < 50 && (dirty.current || saving.current); i++) {
+      if (!saving.current) await save();
+      else await new Promise((r) => setTimeout(r, 100));
+    }
+    void api("/api/edits/flush", { path: file.path }).catch(() => {});
+  };
+
   const scheduleSave = useCallback(() => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void save(), 400);
@@ -395,17 +416,28 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
         setDocVersion((v) => v + 1);
         propsRef.current.onDocChange(ed);
         if (transaction.getMeta("external")) return;
+        const here = blockStart(ed);
+        if (here >= 0 && !editedBlocks.current.includes(here)) editedBlocks.current.push(here);
         dirty.current = true;
         propsRef.current.onSaveState("unsaved");
         scheduleSave();
       },
-      onTransaction({ editor: ed }) {
+      onTransaction({ editor: ed, transaction }) {
+        // Mapped here, not in onUpdate: TipTap reports the selection moving
+        // before the update, and that check needs positions in the new doc.
+        if (transaction.docChanged)
+          editedBlocks.current = editedBlocks.current.map((p) => transaction.mapping.map(p));
         const flipped = toggleKey.getState(ed.state)?.flipped;
         if (flipped === flippedRef.current) return;
         flippedRef.current = flipped;
         setToggleTick((t) => t + 1);
       },
+      onBlur() {
+        void sendEdits();
+      },
       onSelectionUpdate({ editor: ed }) {
+        if (editedBlocks.current.length && !editedBlocks.current.includes(blockStart(ed)))
+          void sendEdits();
         const sel = ed.state.selection;
         const img =
           sel instanceof NodeSelection && sel.node.type.name === "image"
@@ -441,6 +473,18 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
   useEffect(() => {
     if (editor) propsRef.current.onDocChange(editor);
   }, [editor]);
+
+  // Switching away from the tab, or closing the file, counts as moving on.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void sendEdits();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      void sendEdits();
+    };
+  }, [file.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Server events for this file.
   useEffect(

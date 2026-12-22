@@ -126,6 +126,16 @@ describe("EditNotifier", () => {
     expect(sent[0].parts[0]).toContain("- first\n+ second");
   });
 
+  test("a flush (the cursor left the paragraph) sends at once, without waiting for the timer", async () => {
+    const { n, sent } = make({ quietMs: 60_000 });
+    n.seen("/doc.md", "a\n");
+    n.userSaved("/doc.md", "b\n");
+    expect(await n.flush("/doc.md")).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(n.pendingPaths()).toEqual([]);
+    expect(await n.flush("/doc.md")).toBe(false);
+  });
+
   test("is off when quietMs is 0", async () => {
     const { n, sent } = make({ quietMs: 0 });
     n.seen("/doc.md", "a\n");

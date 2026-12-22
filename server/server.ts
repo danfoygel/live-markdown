@@ -173,14 +173,16 @@ function deliverDropped(path: string, dropped: string[]): Promise<boolean> {
 }
 
 // The user's direct edits go to the watching session once they pause typing
-// (see edits.ts). EDITOR_EDIT_QUIET_MS=0 turns this off.
+// (see edits.ts). The editor asks for them to go as soon as the cursor
+// leaves the paragraphs they edited (/api/edits/flush); the quiet timer is a
+// fallback for staying put. EDITOR_EDIT_QUIET_MS=0 turns this off.
 const envMs = (name: string, fallback: number) => {
   const v = Number(process.env[name]);
   return process.env[name] !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
 };
 const edits = new EditNotifier({
-  quietMs: envMs("EDITOR_EDIT_QUIET_MS", 20_000),
-  maxWaitMs: envMs("EDITOR_EDIT_MAX_WAIT_MS", 120_000),
+  quietMs: envMs("EDITOR_EDIT_QUIET_MS", 120_000),
+  maxWaitMs: envMs("EDITOR_EDIT_MAX_WAIT_MS", 300_000),
   isWatched: (path) => watched(path),
   send: (path, parts) =>
     sendToClaude(
@@ -323,6 +325,15 @@ async function api(req: Request, url: URL): Promise<Response> {
     edits.userSaved(path, b.text);
     broadcast({ type: "history", path });
     return json({ hash: r.hash, snapshot: snap.id });
+  }
+
+  // The user moved on from the paragraphs they edited (or left the editor):
+  // their pending edits go to Claude now rather than at the fallback timer.
+  if (p === "/api/edits/flush" && method === "POST") {
+    const b = await body<{ path: string }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path) return bad("not a markdown path");
+    return json({ sent: await edits.flush(path) });
   }
 
   if (p === "/api/merge/dropped" && method === "POST") {
