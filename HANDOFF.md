@@ -6,8 +6,8 @@ Written 2026-12-22 from a claude.ai chat.
 
 - **Decided:** editing happens on a fully rendered page, so this repo is `local-editor`
   (upstream remote `upstream`) with patches on top. The from-scratch design below is not used.
-- **Decided:** comment threads must be retained. Today they live in the editor's gitignored
-  `data/comments/`, keyed by absolute path. Where to keep them is still open.
+- **Done:** comment threads are retained in the doc's repo, in `.comments/<path>.json`,
+  committed with the doc (`server/comments.ts`). Docs outside a repo still use `data/comments/`.
 - **Done:** inbox spike (`spike/inbox-send.mjs`). Delivery to a busy session and waking an idle
   one both work on v2.1.332. `server/inbox.ts` sends the same lines.
 - **Done:** the user's direct edits reach Claude as a diff after a pause (`server/edits.ts`,

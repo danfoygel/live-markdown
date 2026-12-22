@@ -1,141 +1,312 @@
 // Comment threads, stored per file. A thread is anchored to rendered text
 // (exact quote plus surrounding context), so it survives edits around it.
 // The server doesn't track positions; the editor re-anchors on every change.
+//
+// Threads on a file in a git repo live in that repo, beside the doc's own
+// history: <repo>/.comments/<path in repo>.json, meant to be committed with
+// the doc. The markdown file itself stays clean. Files outside a repo keep
+// their threads in the editor's data folder, keyed by absolute path, as
+// before. A data-folder file for a doc that is in a repo moves into the repo
+// the first time it's read.
+//
+// The repo's file can change under the server (a pull, a branch switch), so
+// it's re-read whenever its modification time isn't the one last seen.
 
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Anchor, Thread, ThreadState } from "../shared/types";
-import { DATA_DIR, fileKey, randomId, readJSON, writeJSON } from "./store";
+import { repoRootOf } from "./files";
+import { DATA_DIR, REPO_ROOT, fileKey, randomId, readJSON } from "./store";
 
-type CommentsFile = { path: string; threads: Thread[] };
+/** The JSON stored for one doc. Threads omit `path`: it's the doc's, and absolute. */
+type StoredFile = {
+  version: 1;
+  /** The doc's path in its repo, or its absolute path outside one */
+  path: string;
+  threads: Omit<Thread, "path">[];
+};
 
-const COMMENTS_DIR = join(DATA_DIR, "comments");
-const byPath = new Map<string, CommentsFile>();
-const threadPath = new Map<string, string>();
+type Loaded = { doc: string; file: string; threads: Thread[]; mtime: number };
 
-function fileFor(absPath: string): string {
-  return join(COMMENTS_DIR, `${fileKey(absPath)}.json`);
-}
+const SIDECAR_DIR = ".comments";
 
-function load(absPath: string): CommentsFile {
-  let f = byPath.get(absPath);
-  if (!f) {
-    f = readJSON<CommentsFile>(fileFor(absPath), { path: absPath, threads: [] });
-    byPath.set(absPath, f);
-    for (const t of f.threads) threadPath.set(t.id, absPath);
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
   }
-  return f;
-}
+};
 
-// Index every stored file at startup so CLI calls by thread id work before
-// the file has been opened in this server run.
-try {
-  for (const name of readdirSync(COMMENTS_DIR)) {
-    const f = readJSON<CommentsFile | null>(join(COMMENTS_DIR, name), null);
-    if (f?.path) load(f.path);
+const mtimeOf = (p: string) => {
+  try {
+    return statSync(p).mtimeMs;
+  } catch {
+    return 0;
   }
-} catch {}
+};
 
-function persist(absPath: string): void {
-  writeJSON(fileFor(absPath), load(absPath));
+function writeAtomic(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, path);
 }
 
-export function threadsFor(absPath: string): Thread[] {
-  return load(absPath).threads;
-}
-
-export function allThreads(): Thread[] {
-  return [...byPath.values()].flatMap((f) => f.threads);
-}
-
-export function getThread(id: string): Thread | undefined {
-  const p = threadPath.get(id);
-  return p ? load(p).threads.find((t) => t.id === id) : undefined;
-}
-
-export function createThread(
-  absPath: string,
-  anchor: Anchor,
-  body: string,
-  baseSnapshot?: string,
-  author: "you" | "claude" = "you",
-): Thread {
-  const now = new Date().toISOString();
-  const t: Thread = {
-    id: randomId("t"),
-    path: absPath,
-    anchor,
-    messages: [{ id: randomId("m"), author, body, ts: now }],
-    // A thread Claude starts waits on the user, as if Claude had replied.
-    state: author === "you" ? "waiting" : "replied",
-    baseSnapshot,
-    createdAt: now,
-    updatedAt: now,
-  };
-  load(absPath).threads.push(t);
-  threadPath.set(t.id, absPath);
-  persist(absPath);
-  return t;
-}
-
-export function addMessage(
-  id: string,
-  author: "you" | "claude",
-  body: string,
-  baseSnapshot?: string,
-): Thread | undefined {
-  const t = getThread(id);
-  if (!t) return undefined;
-  const now = new Date().toISOString();
-  t.messages.push({ id: randomId("m"), author, body, ts: now });
-  t.updatedAt = now;
-  if (author === "you") {
-    t.state = "waiting";
-    t.done = false;
-    if (baseSnapshot) t.baseSnapshot = baseSnapshot;
-  } else {
-    t.state = "replied";
+function* jsonFiles(dir: string): Generator<string> {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
   }
-  persist(t.path);
-  return t;
+  for (const name of names) {
+    const p = join(dir, name);
+    if (name.endsWith(".json")) yield p;
+    else if (mtimeOf(p) && statSync(p).isDirectory()) yield* jsonFiles(p);
+  }
 }
 
-/** Claude's check-mark reaction: the request is done, without a reply. */
-export function markDone(id: string): Thread | undefined {
-  const t = getThread(id);
-  if (!t) return undefined;
-  t.done = true;
-  if (t.state !== "resolved") t.state = "replied";
-  t.updatedAt = new Date().toISOString();
-  persist(t.path);
-  return t;
+export class CommentStore {
+  private loaded = new Map<string, Loaded>();
+  private threadDoc = new Map<string, string>();
+  private legacyDir: string;
+  private knownFile: string;
+  private known: Set<string>;
+
+  constructor(
+    dataDir: string,
+    private repoRoot: string | null,
+    private rootOf: (doc: string) => string | null = repoRootOf,
+  ) {
+    this.legacyDir = join(dataDir, "comments");
+    this.knownFile = join(dataDir, "comments-known.json");
+    this.known = new Set(readJSON<string[]>(this.knownFile, []));
+    // Index every stored thread at startup, so CLI calls by thread id work
+    // before the file has been opened in this server run: docs seen before,
+    // the data folder, and the threads committed in the main repo.
+    for (const doc of this.known) this.load(doc);
+    for (const f of jsonFiles(this.legacyDir)) {
+      const s = readJSON<StoredFile | null>(f, null);
+      if (s?.path && isAbsolute(s.path)) this.load(s.path);
+    }
+    if (repoRoot) {
+      const dir = join(repoRoot, SIDECAR_DIR);
+      for (const f of jsonFiles(dir)) this.load(join(repoRoot, relative(dir, f).replace(/\.json$/, "")));
+    }
+  }
+
+  /** Where a doc's threads are stored, and the doc's path as recorded there. */
+  location(doc: string): { file: string; path: string; inRepo: boolean } {
+    const root = this.rootOf(doc);
+    if (root) {
+      const rel = relative(real(root), real(doc));
+      if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+        return {
+          file: join(root, SIDECAR_DIR, `${rel}.json`),
+          path: rel.split(sep).join("/"),
+          inRepo: true,
+        };
+      }
+    }
+    return { file: this.legacyFile(doc), path: doc, inRepo: false };
+  }
+
+  private legacyFile(doc: string): string {
+    return join(this.legacyDir, `${fileKey(doc)}.json`);
+  }
+
+  private load(doc: string): Loaded {
+    const { file, inRepo } = this.location(doc);
+    const mtime = mtimeOf(file);
+    const cached = this.loaded.get(doc);
+    if (cached && cached.file === file && cached.mtime === mtime) return cached;
+
+    let stored = readJSON<StoredFile | null>(file, null);
+    let migrated = false;
+    if (!stored && inRepo) {
+      stored = readJSON<StoredFile | null>(this.legacyFile(doc), null);
+      migrated = !!stored?.threads?.length;
+    }
+    const threads: Thread[] = (stored?.threads ?? []).map((t) => ({ ...t, path: doc }));
+    if (cached) for (const t of cached.threads) this.threadDoc.delete(t.id);
+    for (const t of threads) this.threadDoc.set(t.id, doc);
+    const l: Loaded = { doc, file, threads, mtime };
+    this.loaded.set(doc, l);
+    if (migrated) {
+      this.persist(l);
+      try {
+        unlinkSync(this.legacyFile(doc));
+      } catch {}
+    }
+    return l;
+  }
+
+  private persist(l: Loaded): void {
+    const { path } = this.location(l.doc);
+    if (!l.threads.length) {
+      // No threads left: no file, rather than an empty one in the repo.
+      if (existsSync(l.file)) {
+        unlinkSync(l.file);
+        this.pruneEmptyDirs(dirname(l.file));
+      }
+      l.mtime = 0;
+      return;
+    }
+    const stored: StoredFile = {
+      version: 1,
+      path,
+      threads: l.threads.map(({ path: _, ...t }) => t),
+    };
+    writeAtomic(l.file, `${JSON.stringify(stored, null, 2)}\n`);
+    l.mtime = mtimeOf(l.file);
+    if (!this.known.has(l.doc)) {
+      this.known.add(l.doc);
+      writeAtomic(this.knownFile, JSON.stringify([...this.known], null, 2));
+    }
+  }
+
+  // Removes the folders under .comments/ that deleting a file left empty.
+  private pruneEmptyDirs(dir: string): void {
+    while (dir.includes(`${sep}${SIDECAR_DIR}`) && dir !== this.legacyDir) {
+      try {
+        rmdirSync(dir); // fails, and stops here, unless the folder is empty
+      } catch {
+        return;
+      }
+      if (dir.endsWith(`${sep}${SIDECAR_DIR}`)) return;
+      dir = dirname(dir);
+    }
+  }
+
+  /** The doc's threads and its loaded record, for changing one. */
+  private find(id: string): { l: Loaded; t: Thread } | undefined {
+    const doc = this.threadDoc.get(id);
+    if (!doc) return undefined;
+    const l = this.load(doc);
+    const t = l.threads.find((x) => x.id === id);
+    return t ? { l, t } : undefined;
+  }
+
+  threadsFor(doc: string): Thread[] {
+    return this.load(doc).threads;
+  }
+
+  allThreads(): Thread[] {
+    return [...this.loaded.keys()].flatMap((doc) => this.load(doc).threads);
+  }
+
+  getThread(id: string): Thread | undefined {
+    return this.find(id)?.t;
+  }
+
+  createThread(
+    doc: string,
+    anchor: Anchor,
+    body: string,
+    baseSnapshot?: string,
+    author: "you" | "claude" = "you",
+  ): Thread {
+    const now = new Date().toISOString();
+    const t: Thread = {
+      id: randomId("t"),
+      path: doc,
+      anchor,
+      messages: [{ id: randomId("m"), author, body, ts: now }],
+      // A thread Claude starts waits on the user, as if Claude had replied.
+      state: author === "you" ? "waiting" : "replied",
+      baseSnapshot,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const l = this.load(doc);
+    l.threads.push(t);
+    this.threadDoc.set(t.id, doc);
+    this.persist(l);
+    return t;
+  }
+
+  addMessage(
+    id: string,
+    author: "you" | "claude",
+    body: string,
+    baseSnapshot?: string,
+  ): Thread | undefined {
+    const f = this.find(id);
+    if (!f) return undefined;
+    const { l, t } = f;
+    const now = new Date().toISOString();
+    t.messages.push({ id: randomId("m"), author, body, ts: now });
+    t.updatedAt = now;
+    if (author === "you") {
+      t.state = "waiting";
+      t.done = false;
+      if (baseSnapshot) t.baseSnapshot = baseSnapshot;
+    } else {
+      t.state = "replied";
+    }
+    this.persist(l);
+    return t;
+  }
+
+  /** Claude's check-mark reaction: the request is done, without a reply. */
+  markDone(id: string): Thread | undefined {
+    const f = this.find(id);
+    if (!f) return undefined;
+    f.t.done = true;
+    if (f.t.state !== "resolved") f.t.state = "replied";
+    f.t.updatedAt = new Date().toISOString();
+    this.persist(f.l);
+    return f.t;
+  }
+
+  setState(id: string, state: ThreadState): Thread | undefined {
+    const f = this.find(id);
+    if (!f) return undefined;
+    f.t.state = state;
+    f.t.updatedAt = new Date().toISOString();
+    this.persist(f.l);
+    return f.t;
+  }
+
+  updateAnchor(id: string, anchor: Anchor): void {
+    const f = this.find(id);
+    if (!f || JSON.stringify(f.t.anchor) === JSON.stringify(anchor)) return;
+    f.t.anchor = anchor;
+    this.persist(f.l);
+  }
+
+  deleteThread(id: string): Thread | undefined {
+    const f = this.find(id);
+    if (!f) return undefined;
+    f.l.threads = f.l.threads.filter((x) => x.id !== id);
+    this.threadDoc.delete(id);
+    this.persist(f.l);
+    return f.t;
+  }
 }
 
-export function setState(id: string, state: ThreadState): Thread | undefined {
-  const t = getThread(id);
-  if (!t) return undefined;
-  t.state = state;
-  t.updatedAt = new Date().toISOString();
-  persist(t.path);
-  return t;
-}
+const store = new CommentStore(DATA_DIR, REPO_ROOT);
 
-export function updateAnchor(id: string, anchor: Anchor): void {
-  const t = getThread(id);
-  if (!t) return;
-  t.anchor = anchor;
-  persist(t.path);
-}
-
-export function deleteThread(id: string): Thread | undefined {
-  const t = getThread(id);
-  if (!t) return undefined;
-  const f = load(t.path);
-  f.threads = f.threads.filter((x) => x.id !== id);
-  threadPath.delete(id);
-  persist(t.path);
-  return t;
-}
+export const threadsFor = (doc: string) => store.threadsFor(doc);
+export const allThreads = () => store.allThreads();
+export const getThread = (id: string) => store.getThread(id);
+export const createThread: CommentStore["createThread"] = (...a) => store.createThread(...a);
+export const addMessage: CommentStore["addMessage"] = (...a) => store.addMessage(...a);
+export const markDone = (id: string) => store.markDone(id);
+export const setState = (id: string, state: ThreadState) => store.setState(id, state);
+export const updateAnchor = (id: string, anchor: Anchor) => store.updateAnchor(id, anchor);
+export const deleteThread = (id: string) => store.deleteThread(id);
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
 
