@@ -192,6 +192,8 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
   const [composing, setComposing] = useState<{ anchor: Anchor; pos: number } | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [positions, setPositions] = useState<Map<string, number>>(new Map());
+  // Threads whose quoted text is gone, pinned where it was (anchor.ts `lost`).
+  const [lost, setLost] = useState<Set<string>>(new Set());
   const [linkMode, setLinkMode] = useState(false);
   // The toolbar's "Turn into" list, open or not.
   const [kindMenu, setKindMenu] = useState(false);
@@ -496,15 +498,18 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       const pt = plainText(ed.state.doc);
       const decos: Decoration[] = [];
       const pos = new Map<string, number>();
+      const gone = new Set<string>();
       for (const th of props.threads) {
         if (th.state === "resolved" && !props.showResolved) continue;
         const loc = locate(pt, th.anchor);
         if (!loc) continue;
         if (loc.from === loc.to) {
-          // A comment on removed text (made in the diff view): a small mark
-          // where the text used to be.
+          // A comment on removed text (made in the diff view), or one whose
+          // text was deleted or rewritten since: a small mark where the text
+          // used to be.
           const at = plainToPos(pt, loc.from);
           pos.set(th.id, at);
+          if (loc.lost) gone.add(th.id);
           const cls = `cm-removed${th.id === active ? " active" : ""}${th.state === "resolved" ? " resolved" : ""}`;
           decos.push(
             Decoration.widget(
@@ -512,7 +517,9 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
               () => {
                 const el = document.createElement("span");
                 el.className = cls;
-                el.title = "Comment on removed text";
+                el.title = loc.lost
+                  ? "The text this comment was on has changed"
+                  : "Comment on removed text";
                 return el;
               },
               { thread: th.id, side: -1, key: `${th.id} ${cls}` },
@@ -544,6 +551,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       }
       ed.view.dispatch(ed.state.tr.setMeta(commentKey, DecorationSet.create(ed.state.doc, decos)));
       setPositions(pos);
+      setLost(gone);
     }, 80);
     return () => clearTimeout(t);
   }, [editor, props.threads, props.showResolved, active, composing, docVersion]);
@@ -802,7 +810,13 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     if (reveal) ed.view.dispatch(reveal);
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const located = props.threads.filter((t) => positions.has(t.id));
+  // A pinned thread's card shows the quote it was on, struck through, as a
+  // comment on removed text does.
+  const located = props.threads
+    .filter((t) => positions.has(t.id))
+    .map((t) =>
+      lost.has(t.id) ? { ...t, anchor: { ...t.anchor, exact: "", removed: t.anchor.exact } } : t,
+    );
   const detached = props.threads.filter(
     (t) => !positions.has(t.id) && (t.state !== "resolved" || props.showResolved),
   );

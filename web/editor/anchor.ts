@@ -80,7 +80,22 @@ function locatePoint(text: string, a: Anchor): number | null {
   return a.prefix ? idx + probe.length : idx;
 }
 
-export function locate(pt: PlainText, a: Anchor): { from: number; to: number } | null {
+/**
+ * Where an anchor is now. `lost` means its quote is gone (deleted or rewritten
+ * past a fuzzy match), so this is the point where it was, found from the text
+ * that was around it: the comment stays near its place instead of detaching
+ * (the user asked for this, 2026-12-22).
+ */
+export type Located = { from: number; to: number; lost?: boolean };
+
+export function locate(pt: PlainText, a: Anchor): Located | null {
+  const found = locateQuote(pt, a);
+  if (found || !a.exact) return found;
+  const at = locatePoint(pt.text, a);
+  return at === null ? null : { from: at, to: at, lost: true };
+}
+
+function locateQuote(pt: PlainText, a: Anchor): Located | null {
   const text = pt.text;
   if (!a.exact) {
     if (a.removed === undefined) return null;
