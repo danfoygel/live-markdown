@@ -27,11 +27,13 @@ import {
   displayPath,
   urlPath,
 } from "./files";
+import { EditNotifier, formatEditsForClaude } from "./edits";
 import { fileCommits, isDirty } from "./git";
 import * as history from "./history";
 import * as pangram from "./pangram";
 import { originGuard } from "./guard";
 import { socketIdentity, Watchers } from "./inbox";
+import { anchorForQuote } from "./quoteAnchor";
 import { DATA_DIR, EDITOR_DIR, PORT } from "./store";
 import * as sync from "./sync";
 import { versionText } from "./versions";
@@ -153,11 +155,26 @@ function deliverDropped(path: string, dropped: string[]): Promise<boolean> {
   );
 }
 
+// The user's direct edits go to the watching session once they pause typing
+// (see edits.ts). EDITOR_EDIT_QUIET_MS=0 turns this off.
+const envMs = (name: string, fallback: number) => {
+  const v = Number(process.env[name]);
+  return process.env[name] !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
+};
+const edits = new EditNotifier({
+  quietMs: envMs("EDITOR_EDIT_QUIET_MS", 20_000),
+  maxWaitMs: envMs("EDITOR_EDIT_MAX_WAIT_MS", 120_000),
+  isWatched: (path) => watched(path),
+  send: (path, parts) =>
+    sendToClaude(path, formatEditsForClaude(parts, displayPath(path), path, CLI)),
+});
+
 function pendingThreads(file: string | null): Thread[] {
   return comments.allThreads().filter((t) => t.state === "waiting" && (!file || t.path === file));
 }
 
 setExternalChangeHandler((path, text, hash) => {
+  edits.otherChanged(path, text);
   const author: Author = watched(path) ? "claude" : "external";
   const snap = history.addSnapshot(
     path,
@@ -184,6 +201,7 @@ function pathParam(url: URL): string | null {
 function openFile(path: string) {
   const info = readInfo(path);
   watch(path, info.hash);
+  edits.seen(path, info.text);
   touchRecent(path);
   const last = history.latestSnapshot(path);
   if (!last || last.hash !== info.hash) {
@@ -281,6 +299,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const r = writeIfUnchanged(path, b.text, b.baseHash);
     if ("conflict" in r) return json({ conflict: r.conflict }, 409);
     const snap = history.addSnapshot(path, b.text, r.hash, "you", b.label);
+    edits.userSaved(path, b.text);
     broadcast({ type: "history", path });
     return json({ hash: r.hash, snapshot: snap.id });
   }
@@ -365,6 +384,29 @@ async function api(req: Request, url: URL): Promise<Response> {
     await deliver(t);
     broadcastThreads(path);
     return json({ thread: comments.getThread(t.id) });
+  }
+
+  // Claude starts a thread (cli.ts `comment`), anchored to a quote from the
+  // file. Nothing is delivered: it waits on the user, and their reply reaches
+  // Claude like any reply. Not for browsers, like /api/claude/watch.
+  if (p === "/api/threads/claude" && method === "POST") {
+    if (req.headers.get("origin")) return bad("not for browsers", 403);
+    const b = await body<{ path: string; quote: string; body: string }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path) return bad("not a markdown path");
+    if (!existsSync(path)) return bad(`no such file: ${path}`, 404);
+    if (!String(b.body ?? "").trim()) return bad("comment body required");
+    const r = anchorForQuote(readInfo(path).text, String(b.quote ?? ""));
+    if ("error" in r) return bad(r.error);
+    const t = comments.createThread(
+      path,
+      r.anchor,
+      String(b.body).trim(),
+      history.latestSnapshot(path)?.id,
+      "claude",
+    );
+    broadcastThreads(path);
+    return json({ thread: t, display: displayPath(path), editorOpen: editors.size > 0 });
   }
 
   const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done))?$/);

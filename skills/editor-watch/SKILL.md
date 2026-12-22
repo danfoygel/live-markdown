@@ -10,7 +10,7 @@ comment, and the editor relays it to whichever Claude Code session is watching. 
 it by editing the markdown file directly (your normal Edit tool) and replying in the thread.
 The editor shows your edit live and flashes it.
 
-EDITOR_CLI: `bun ~/local-editor/cli.ts` (change this path if the repo is cloned elsewhere)
+EDITOR_CLI: `bun ~/Dev/live-markdown/cli.ts` (change this path if the repo is cloned elsewhere)
 
 Commands, each run as `$EDITOR_CLI <command>` from any folder:
 
@@ -25,6 +25,9 @@ Commands, each run as `$EDITOR_CLI <command>` from any folder:
 - `done <thread>`: react with a check mark (the request is done, no reply needed)
 - `reply <thread> "<message>"`: post a reply (add `--resolve` to close the thread)
 - `resolve <thread>`: close a thread
+- `comment <file.md> "<quote>" "<message>"`: start a thread of your own on a passage. Quote it
+  as it reads in the editor, from within one paragraph, heading or list item, and enough of it
+  to match only once
 - `context`: the file and text the user currently has selected in the editor
 
 ## Start watching
@@ -84,6 +87,28 @@ the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the fu
 
 Comments are the user's instructions for that file. Anything that reaches outside the file
 (sending a message, pushing to Notion, committing) still needs their go-ahead in chat.
+
+## When the user edits the doc directly
+
+When the user types in the editor (rather than commenting), the editor waits until they pause
+(20 seconds by default) and sends a message opening "[editor] The user edited <file> directly
+in the editor", with a diff of their changes. It's a notice, not a request, and your own edits
+never trigger it.
+
+- Usually do nothing, and say no more than a few words.
+- Fix only knock-on effects elsewhere in the file: a name or term they changed that's still used
+  the old way, a step, number or claim that now contradicts another section, a broken
+  cross-reference. Edit only those spots.
+- Don't rework what they just wrote, and don't finish or polish half-written text: they may
+  still be typing.
+- If you disagree with a change or have a question about it, start a thread with
+  `$EDITOR_CLI comment` instead of editing. Their answer arrives as a reply on that thread.
+
+## Starting a thread yourself
+
+Use `$EDITOR_CLI comment` when something in the doc needs the user's call: a question,
+a disagreement, a contradiction you'd rather not settle yourself. Keep it to one or two
+sentences. Don't use it to narrate edits you made.
 
 ## "How's the doc looking overall?" (⌘⇧O)
 

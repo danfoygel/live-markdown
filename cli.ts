@@ -13,6 +13,8 @@
 //   bun cli.ts reply <thread> "<message>" [--resolve]
 //   bun cli.ts done <thread>                  react with a check mark: done, no reply needed
 //   bun cli.ts resolve <thread>
+//   bun cli.ts comment <file.md> "<quote>" "<message>"
+//                                             start a thread on a passage, quoted as it reads
 //   bun cli.ts watch [file]                   send comments on a file (or all files) to this session
 //   bun cli.ts unwatch [file]                 stop sending them here
 //   bun cli.ts watch-url [file]               WebSocket URL for the Monitor tool (the older way to watch)
@@ -210,6 +212,19 @@ async function main(argv: string[]): Promise<number> {
       await call(`/api/threads/${args[0]}/state`, { body: { state: "resolved" } });
       console.log(`${args[0]} resolved`);
       return 0;
+    case "comment": {
+      const [file, quote, ...words] = args;
+      if (!file || !quote || !words.length)
+        throw new Error('usage: comment <file.md> "<quote>" "<message>"');
+      await ensureServer();
+      const r = await call<{ thread: Thread; display: string; editorOpen: boolean }>(
+        "/api/threads/claude",
+        { body: { path: absolute(file), quote, body: words.join(" ") } },
+      );
+      console.log(`Started ${r.thread.id} on ${r.display}: "${clip(r.thread.anchor.exact, 80)}"`);
+      if (!r.editorOpen) console.log("No editor tab is open, so the user sees it when they open the file.");
+      return 0;
+    }
     case "watch": {
       const file = args[0] ? absolute(args[0]) : null;
       await ensureServer();

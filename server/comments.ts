@@ -58,14 +58,16 @@ export function createThread(
   anchor: Anchor,
   body: string,
   baseSnapshot?: string,
+  author: "you" | "claude" = "you",
 ): Thread {
   const now = new Date().toISOString();
   const t: Thread = {
     id: randomId("t"),
     path: absPath,
     anchor,
-    messages: [{ id: randomId("m"), author: "you", body, ts: now }],
-    state: "waiting",
+    messages: [{ id: randomId("m"), author, body, ts: now }],
+    // A thread Claude starts waits on the user, as if Claude had replied.
+    state: author === "you" ? "waiting" : "replied",
     baseSnapshot,
     createdAt: now,
     updatedAt: now,
