@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { Anchor, Thread, ThreadState } from "../shared/types";
+import type { Anchor, CommentMessage, Thread, ThreadState } from "../shared/types";
 import { repoRootOf } from "./files";
 import { DATA_DIR, REPO_ROOT, fileKey, randomId, readJSON } from "./store";
 
@@ -270,6 +270,25 @@ export class CommentStore {
     return f.t;
   }
 
+  /**
+   * The user's thumbs-up on one message, on or off. Returns the thread and the
+   * message, or undefined when either isn't there.
+   */
+  react(
+    id: string,
+    messageId: string,
+    on: boolean,
+  ): { thread: Thread; message: CommentMessage } | undefined {
+    const f = this.find(id);
+    const m = f?.t.messages.find((x) => x.id === messageId);
+    if (!f || !m) return undefined;
+    if (on) m.reaction = "up";
+    else delete m.reaction;
+    f.t.updatedAt = new Date().toISOString();
+    this.persist(f.l);
+    return { thread: f.t, message: m };
+  }
+
   setState(id: string, state: ThreadState): Thread | undefined {
     const f = this.find(id);
     if (!f) return undefined;
@@ -304,6 +323,8 @@ export const getThread = (id: string) => store.getThread(id);
 export const createThread: CommentStore["createThread"] = (...a) => store.createThread(...a);
 export const addMessage: CommentStore["addMessage"] = (...a) => store.addMessage(...a);
 export const markDone = (id: string) => store.markDone(id);
+export const react = (id: string, messageId: string, on: boolean) =>
+  store.react(id, messageId, on);
 export const setState = (id: string, state: ThreadState) => store.setState(id, state);
 export const updateAnchor = (id: string, anchor: Anchor) => store.updateAnchor(id, anchor);
 export const deleteThread = (id: string) => store.deleteThread(id);
@@ -356,6 +377,22 @@ export function formatForClaude(t: Thread, display: string, cli: string): string
     }
   }
   return lines.join("\n");
+}
+
+/** The text a watching Claude session receives for the user's thumbs-up on its message. */
+export function formatReactionForClaude(
+  t: Thread,
+  m: CommentMessage,
+  display: string,
+  cli: string,
+): string {
+  return [
+    `[editor] The user gave a thumbs-up to your message in thread ${t.id} on ${display}`,
+    `Your message: ${clip(m.body, 1500)}`,
+    `File: ${t.path}`,
+    ...anchorLines(t.anchor),
+    `To handle: a thumbs-up is the user's go-ahead, given in the editor instead of in chat (they said so in chat, 2026-12-22). If your message proposed something, do it now, including work outside the doc such as code changes, with no further question in chat. Then reply in the thread with what you did (\`${cli} reply ${t.id} "..."\`), and resolve it if that finishes it. If your message proposed nothing, a thumbs-up just means agreement: do nothing. It doesn't cover anything that leaves this machine (pushing, sending, publishing); ask in chat for those.`,
+  ].join("\n");
 }
 
 /** The text a watching Claude session receives for "How's the doc looking overall?" (⌘⇧O). */

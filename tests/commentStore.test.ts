@@ -96,6 +96,18 @@ describe("CommentStore", () => {
     expect(readFileSync(file, "utf8")).toBe(before);
   });
 
+  test("a thumbs-up on a message is stored, and can be taken back", () => {
+    const doc = join(repo, "docs", "PLAN.md");
+    const s = make();
+    const t = s.createThread(doc, anchor, "Shall I remove it?", undefined, "claude");
+    const m = t.messages[0].id;
+    expect(s.react(t.id, m, true)?.message.reaction).toBe("up");
+    const file = join(repo, ".comments", "docs", "PLAN.md.json");
+    expect(JSON.parse(readFileSync(file, "utf8")).threads[0].messages[0].reaction).toBe("up");
+    expect(s.react(t.id, m, false)?.message.reaction).toBeUndefined();
+    expect(s.react(t.id, "m_missing", true)).toBeUndefined();
+  });
+
   test("a doc outside any repo keeps its threads in the data folder", () => {
     const doc = join(outside, "notes.md");
     writeFileSync(doc, "x\n");

@@ -47,7 +47,14 @@ export type Anchor = {
   removedFrom?: string;
 };
 
-export type CommentMessage = { id: string; author: "you" | "claude"; body: string; ts: string };
+export type CommentMessage = {
+  id: string;
+  author: "you" | "claude";
+  body: string;
+  ts: string;
+  /** The user's thumbs-up on one of Claude's messages: their go-ahead for what it proposed */
+  reaction?: "up";
+};
 
 export type ThreadState = "waiting" | "delivered" | "working" | "replied" | "resolved";
 

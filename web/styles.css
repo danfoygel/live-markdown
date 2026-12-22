@@ -1453,6 +1453,34 @@ kbd {
   background: var(--green);
   color: white;
 }
+/* The user's thumbs-up on a message of Claude's (their go-ahead): faint
+   until hovered, full once given. */
+.react-btn {
+  margin-top: 2px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  font-size: 12px;
+  line-height: 18px;
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.thread-card:hover .react-btn,
+.react-btn:focus-visible {
+  opacity: 0.8;
+}
+.react-btn:hover {
+  border-color: var(--border-strong);
+  opacity: 1;
+  filter: none;
+}
+.react-btn.on {
+  border-color: color-mix(in srgb, var(--accent, #3b82f6) 50%, transparent);
+  background: color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent);
+  opacity: 1;
+  filter: none;
+}
 /* Claude's done reaction, like a chat reaction under the messages. */
 .reaction {
   align-self: flex-start;

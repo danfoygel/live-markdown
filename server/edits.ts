@@ -182,7 +182,8 @@ export function formatEditsForClaude(
     lines.push(p);
   });
   lines.push(
-    `To handle: usually do nothing. Act only on knock-on effects of their edit elsewhere in the file: a term or name they changed that's still used the old way, a step, number or claim that now contradicts another section, a cross-reference that broke. Don't rework the text they just wrote, and don't finish or polish half-written sentences: they may still be typing. If you disagree with a change or have a question about it, start a comment thread on it (\`${cli} comment ${path} "<quoted text, as rendered>" "<your comment>"\`) instead of editing. If nothing needs doing, end your turn with a few words at most.`,
+    `If their edit is a request addressed to you (for example "please add an item here"), treat it like a comment: if it only changes this doc, do it, replacing the request with the result. If it reaches outside the doc (code changes, other files), don't do it yet: start a thread on it proposing what you'd do, and wait for the user's thumbs-up on that message, which is their go-ahead.`,
+    `Otherwise: usually do nothing. Act only on knock-on effects of their edit elsewhere in the file: a term or name they changed that's still used the old way, a step, number or claim that now contradicts another section, a cross-reference that broke. Don't rework the text they just wrote, and don't finish or polish half-written sentences: they may still be typing. If you disagree with a change or have a question about it, start a comment thread on it (\`${cli} comment ${path} "<quoted text, as rendered>" "<your comment>"\`) instead of editing. If nothing needs doing, end your turn with a few words at most.`,
   );
   return lines.join("\n");
 }

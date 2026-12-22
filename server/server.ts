@@ -438,7 +438,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ thread: t, display: displayPath(path), editorOpen: editors.size > 0 });
   }
 
-  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done))?$/);
+  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done|react))?$/);
   if (threadMatch) {
     const [, id, action] = threadMatch;
     const existing = comments.getThread(id);
@@ -460,6 +460,25 @@ async function api(req: Request, url: URL): Promise<Response> {
       )!;
       if (author === "you") await deliver(t);
       if (b.resolve) comments.setState(id, "resolved");
+      broadcastThreads(existing.path);
+      return json({ thread: comments.getThread(id) });
+    }
+    // The user's thumbs-up on a message of Claude's: their go-ahead for what
+    // it proposed, so it goes to Claude like a reply. Only from the editor
+    // page (browsers always send Origin): the CLI can't give one to itself.
+    if (action === "react" && method === "POST") {
+      if (!req.headers.get("origin")) return bad("only the editor page can react", 403);
+      const b = await body<{ messageId: string; on: boolean }>(req);
+      const r = comments.react(id, String(b.messageId ?? ""), b.on === true);
+      if (!r) return bad(`no message ${b.messageId} in ${id}`, 404);
+      if (b.on && r.message.author === "claude") {
+        const display = displayPath(existing.path);
+        await sendToClaude(
+          existing.path,
+          comments.formatReactionForClaude(r.thread, r.message, display, CLI),
+          `Thumbs-up from the user on your message in ${display} (${id}): ${preview(r.message.body, 60)}`,
+        );
+      }
       broadcastThreads(existing.path);
       return json({ thread: comments.getThread(id) });
     }

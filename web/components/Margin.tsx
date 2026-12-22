@@ -180,6 +180,9 @@ export function MarginCards(props: {
               onActivate={() => props.onActivate(t.id)}
               onReply={(b) => void act(t, "reply", b)}
               onResolve={(r) => void act(t, r ? "resolve" : "reopen")}
+              onReact={(messageId, on) =>
+                void api(`/api/threads/${t.id}/react`, { messageId, on }).then(props.onChanged)
+              }
             />
           )}
         </div>

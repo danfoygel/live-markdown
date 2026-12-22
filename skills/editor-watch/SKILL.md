@@ -93,17 +93,37 @@ and the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives th
 4. If the request is ambiguous, reply with your question instead of guessing. The answer
    arrives as a new event on the same thread.
 
-Comments are the user's instructions for that file. Anything that reaches outside the file
-(sending a message, pushing to Notion, committing) still needs their go-ahead in chat.
+Comments are the user's instructions for that file. For anything that reaches outside the
+file (code changes, other files), propose it in the thread first and wait for their thumbs-up
+(see below). Anything that leaves this machine (pushing, sending a message, pushing to
+Notion) still needs their go-ahead in chat.
+
+## Thumbs-up: the user's go-ahead
+
+The user can react with a thumbs-up to any of your messages in a thread. You get a notice,
+"Thumbs-up from the user on your message in <file> (<thread>)". The user set this up as their
+go-ahead, so they don't have to switch to chat:
+
+- If your message proposed something, do it now, including work outside the doc such as code
+  changes, with no further question in chat. Then reply in the thread with what you did, and
+  resolve the thread if that finishes it.
+- If your message proposed nothing, the thumbs-up only means agreement: do nothing.
+- It doesn't cover anything that leaves this machine, or Claude Code's own permission prompts.
+
+So when a comment asks for work outside the doc, reply with a short proposal (what you'd
+change, roughly how big) and end it by inviting a thumbs-up.
 
 ## When the user edits the doc directly
 
-When the user types in the editor (rather than commenting), the editor waits until they pause
-(20 seconds by default) and sends a notice, "The user edited <file> directly (+N -M lines)",
-whose full text has a diff of their changes. It's a notice, not a request, and your own edits
-never trigger it.
+When the user types in the editor (rather than commenting), the editor waits until their
+cursor leaves the paragraph they changed, or they switch away from the tab (or two minutes
+pass), and sends a notice, "The user edited <file> directly (+N -M lines)", whose full text
+has a diff of their changes. Your own edits never trigger it.
 
-- Usually do nothing, and say no more than a few words.
+- **A request written into the doc** ("please add an item here") is handled like a comment.
+  If it only changes the doc, do it, replacing the request with the result. If it reaches
+  outside the doc, start a thread on it with a proposal and wait for a thumbs-up.
+- Otherwise it's a notice, not a request. Usually do nothing, and say no more than a few words.
 - Fix only knock-on effects elsewhere in the file: a name or term they changed that's still used
   the old way, a step, number or claim that now contradicts another section, a broken
   cross-reference. Edit only those spots.
