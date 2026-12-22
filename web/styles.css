@@ -1336,6 +1336,13 @@ kbd {
 }
 
 /* Bubble menu and slash menu */
+/* The editor's bubble menu sits in the doc column, before the comment margin
+   in the page, so without a layer of its own the margin's cards cover the part
+   of it that reaches past the text (2026-12-22: the Comment button was hidden
+   behind them). Same layer as the diff view's bubble. */
+.bubble-float {
+  z-index: 40;
+}
 .bubble {
   display: flex;
   align-items: center;

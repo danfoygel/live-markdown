@@ -914,6 +914,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
         {editor && (
           <BubbleMenu
             editor={editor}
+            className="bubble-float"
             options={{ placement: "top", onHide: () => setKindMenu(false) }}
             shouldShow={({ editor: ed, from, to }) => {
               const sel = ed.state.selection;
