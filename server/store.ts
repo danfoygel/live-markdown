@@ -1,4 +1,4 @@
-// The editor's local state (history, comments, Pangram scores, sync links)
+// The editor's local state (history, comments, sync links)
 // lives in lab/editor/data/, which is gitignored: it holds full document
 // snapshots and comment text, which may be sensitive.
 

@@ -22,7 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Anchor, Author, FileInfo, PangramResult, Thread } from "../../shared/types";
+import type { Anchor, Author, FileInfo, Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
 import { MarginCards, useCommentMargin } from "../components/Margin";
 import { api, onConnection, onServerEvent } from "../lib/api";
@@ -41,7 +41,7 @@ import {
 import { baseExtensions, editorSchema } from "../markdown/schema";
 import { locate, makeAnchor } from "./anchor";
 import { replaceBlock, type BlockEdit } from "./blockEdit";
-import { commentKey, DecorationLayers, findKey, flashKey, pangramKey } from "./decorations";
+import { commentKey, DecorationLayers, findKey, flashKey } from "./decorations";
 import { findMatches, type FindMatch } from "./find";
 import { BlockHandle } from "./handle";
 import { plainText, plainToPos, plainToRanges, posToPlain, type PlainText } from "./plaintext";
@@ -67,8 +67,6 @@ export type EditorHandle = {
   scrollToPos(pos: number): void;
   commentOnSelection(): void;
   selectionText(): string;
-  /** The text to send to Pangram; remembers the document it came from. */
-  pangramText(excluded: string[]): string;
   /** The document's rendered text, which comments anchor to */
   plain(): PlainText | null;
   /** Starts editing the textblock at a rendered-text offset (from the diff view) */
@@ -82,15 +80,10 @@ type Props = {
   threads: Thread[];
   showResolved: boolean;
   listening: boolean;
-  pangram: PangramResult | null;
-  highlights: boolean;
-  excluded: string[];
   onSaveState: (s: SaveState, detail?: string) => void;
   onSaved: (text: string, hash: string) => void;
   onExternal: (c: ExternalChange) => void;
   onDocChange: (editor: Editor) => void;
-  onPangramStale: (stale: boolean) => void;
-  onCheckSelection: (text: string) => void;
   onThreadsChanged: () => void;
   onError: (message: string) => void;
   /** ⌘F, while the bar is open and this view is showing */
@@ -102,16 +95,6 @@ const MD_HINT = /^(#{1,6} |[-*+] |\d+[.)] |> |```)|\*\*[^*]+\*\*|\[[^\]]+\]\([^)
 
 // Debounce for reporting the selection to the server (for `cli.ts context`).
 const onSelTimer: { t?: ReturnType<typeof setTimeout> } = {};
-
-async function sha1(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function pangramColor(score: number): string {
-  const hue = Math.round(120 * (1 - Math.min(1, Math.max(0, score))));
-  return `hsla(${hue}, 80%, 48%, ${0.14 + 0.2 * score})`;
-}
 
 function children(doc: PMNode): PMNode[] {
   const out: PMNode[] = [];
@@ -137,8 +120,8 @@ const sizeOf = (nodes: PMNode[]) => nodes.reduce((s, n) => s + n.nodeSize, 0);
 
 // Replaces only what differs: the top-level blocks between the common prefix
 // and suffix, or, when a single list changed, only its changed items. Done as
-// one non-undoable transaction so decorations elsewhere (Pangram tints,
-// comment highlights) survive. Returns the changed ranges.
+// one non-undoable transaction so decorations elsewhere (comment
+// highlights) survive. Returns the changed ranges.
 function applyNodes(editor: Editor, next: PMNode[]): Changed | null {
   const cur = children(editor.state.doc);
   let curEnd = cur.length;
@@ -203,14 +186,6 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
   const propsRef = useRef(props);
   propsRef.current = props;
   const editorRef = useRef<Editor | null>(null);
-  // The document as it was when the latest Pangram check was sent, plus the
-  // edits since, so its window offsets can be mapped onto the current text.
-  const checkRef = useRef<{
-    doc: PMNode;
-    mapping: Mapping;
-    text: string;
-    excluded: Set<string>;
-  } | null>(null);
   // Blocks being edited from the diff view, mapped through every edit since.
   const blockMaps = useRef(new Set<Mapping>());
 
@@ -414,7 +389,6 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
         },
       },
       onUpdate({ editor: ed, transaction }) {
-        checkRef.current?.mapping.appendMapping(transaction.mapping);
         for (const m of blockMaps.current) m.appendMapping(transaction.mapping);
         setDocVersion((v) => v + 1);
         propsRef.current.onDocChange(ed);
@@ -513,73 +487,6 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       if (dirty.current) void save();
     };
   }, [file.path]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Pangram highlights. Window offsets index the text as it was checked, so
-  // tints are built on that document and mapped through every edit since
-  // (the check may finish after you've kept typing).
-  useEffect(() => {
-    const ed = editor;
-    if (!ed) return;
-    let cancelled = false;
-    (async () => {
-      const excluded = new Set(props.excluded.map((e) => e.toLowerCase()));
-      const pt = plainText(ed.state.doc, excluded);
-      const stale = !props.pangram || (await sha1(pt.text)) !== props.pangram.hash;
-      if (cancelled) return;
-      props.onPangramStale(stale);
-      if (!props.highlights || !props.pangram?.windows) {
-        ed.view.dispatch(ed.state.tr.setMeta(pangramKey, DecorationSet.empty));
-        return;
-      }
-      let base = { doc: ed.state.doc, pt, mapping: null as Mapping | null };
-      if (stale) {
-        const c = checkRef.current;
-        if (c && (await sha1(c.text)) === props.pangram.hash) {
-          base = { doc: c.doc, pt: plainText(c.doc, c.excluded), mapping: c.mapping };
-        } else {
-          // No record of the checked text (e.g. checked before a reload):
-          // keep whatever tints are already mapped onto the document.
-          if (pangramKey.getState(ed.state) !== DecorationSet.empty) return;
-          ed.view.dispatch(ed.state.tr.setMeta(pangramKey, DecorationSet.empty));
-          return;
-        }
-      }
-      if (cancelled) return;
-      const decos: Decoration[] = [];
-      for (const b of base.pt.excludedBlocks)
-        decos.push(Decoration.node(b.from, b.to, { class: "pg-excluded" }));
-      for (const w of props.pangram.windows) {
-        if (w.score < 0.1) continue;
-        for (const r of plainToRanges(base.pt, w.start, w.end)) {
-          decos.push(
-            Decoration.inline(
-              r.from,
-              r.to,
-              { class: "pg", style: `background:${pangramColor(w.score)}` },
-              { score: w.score },
-            ),
-          );
-        }
-      }
-      let set = DecorationSet.create(base.doc, decos);
-      if (base.mapping) set = set.map(base.mapping, ed.state.doc);
-      ed.view.dispatch(ed.state.tr.setMeta(pangramKey, set));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [editor, props.pangram, props.highlights, props.excluded]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Pangram staleness while typing.
-  useEffect(() => {
-    const ed = editor;
-    if (!ed || !props.pangram) return;
-    const t = setTimeout(async () => {
-      const pt = plainText(ed.state.doc, new Set(props.excluded.map((e) => e.toLowerCase())));
-      props.onPangramStale((await sha1(pt.text)) !== props.pangram!.hash);
-    }, 500);
-    return () => clearTimeout(t);
-  }, [docVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Comment highlights and margin positions.
   useEffect(() => {
@@ -730,14 +637,6 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
     },
     commentOnSelection,
-    pangramText(excluded: string[]) {
-      const ed = editorRef.current;
-      if (!ed) return "";
-      const ex = new Set(excluded.map((e) => e.toLowerCase()));
-      const text = plainText(ed.state.doc, ex).text;
-      checkRef.current = { doc: ed.state.doc, mapping: new Mapping(), text, excluded: ex };
-      return text;
-    },
     selectionText() {
       const ed = editorRef.current;
       if (!ed) return "";
@@ -1077,16 +976,6 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                     }}
                   >
                     Comment
-                  </button>
-                  <button
-                    title="Check just this selection with Pangram"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      const { from, to } = editor.state.selection;
-                      props.onCheckSelection(editor.state.doc.textBetween(from, to, "\n\n", " "));
-                    }}
-                  >
-                    Pangram
                   </button>
                 </>
               )}

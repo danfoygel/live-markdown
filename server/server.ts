@@ -31,7 +31,6 @@ import { EditNotifier, formatEditsForClaude } from "./edits";
 import { diffSize, EventLog, notice, preview } from "./events";
 import { fileCommits, isDirty } from "./git";
 import * as history from "./history";
-import * as pangram from "./pangram";
 import { originGuard } from "./guard";
 import { socketIdentity, Watchers } from "./inbox";
 import { anchorForQuote } from "./quoteAnchor";
@@ -526,40 +525,6 @@ async function api(req: Request, url: URL): Promise<Response> {
       return json({ ok: true });
     }
     return json({ context });
-  }
-
-  if (p === "/api/pangram" && method === "GET") {
-    const path = pathParam(url);
-    if (!path) return bad("not a markdown path");
-    return json(pangram.pangramFor(path));
-  }
-
-  if (p === "/api/pangram" && method === "POST") {
-    const b = await body<{
-      path: string;
-      text: string;
-      scope: "doc" | "selection";
-      auto?: boolean;
-    }>(req);
-    const path = resolvePath(b.path);
-    if (!path) return bad("not a markdown path");
-    if (b.scope === "doc") {
-      const r = await pangram.check(path, b.text, b.auto === true);
-      if ("error" in r) return bad(r.error, 502);
-      // Other tabs on the file get the result too, so they don't re-check.
-      if ("file" in r && !r.reused) broadcast({ type: "pangram", path, file: r.file });
-      return json(r);
-    }
-    const r = await pangram.checkSelection(b.text);
-    if ("error" in r) return bad(r.error, 502);
-    return json({ result: r });
-  }
-
-  if (p === "/api/pangram/excluded" && method === "POST") {
-    const b = await body<{ path: string; excluded: string[] }>(req);
-    const path = resolvePath(b.path);
-    if (!path) return bad("not a markdown path");
-    return json(pangram.setExcluded(path, b.excluded));
   }
 
   if (p === "/api/sync" && method === "GET") {

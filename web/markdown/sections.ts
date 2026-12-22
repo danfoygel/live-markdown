@@ -1,8 +1,7 @@
 // Sections of a markdown document, for comparing one section with another in
 // the diff views. A section runs from a top-level heading to the next
-// top-level heading of the same or higher level (or the end of the file), as
-// Pangram's "sections left out" does. Headings inside toggles, lists and
-// quotes don't start sections.
+// top-level heading of the same or higher level (or the end of the file).
+// Headings inside toggles, lists and quotes don't start sections.
 //
 // Sections are named by their heading's rendered text, compared loosely
 // (`sectionKey`). A name two headings share can't be resolved, so it's

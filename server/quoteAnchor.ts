@@ -38,7 +38,7 @@ export function anchorForQuote(markdown: string, quote: string): { anchor: Ancho
     tried.add(candidate);
     const at = occurrences(text, candidate);
     if (at.length === 1)
-      return { anchor: makeAnchor({ text, segs: [], excludedBlocks: [] }, at[0], at[0] + candidate.length) };
+      return { anchor: makeAnchor({ text, segs: [] }, at[0], at[0] + candidate.length) };
     if (at.length > 1)
       return {
         error: `the quote appears ${at.length} times in the document; quote more of the passage so it matches once`,

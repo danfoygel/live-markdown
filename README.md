@@ -23,8 +23,7 @@ Nearly all of the code was written by Claude.
   restore.
 - **Comments for Claude.** Select text, leave a comment, and a watching Claude Code session
   edits the file and replies in the thread.
-- **Optional extras**: Pangram AI-detection highlights, and a one-way push to a linked Notion
-  page.
+- **Optional extra**: a one-way push to a linked Notion page.
 
 ## Quick start
 
@@ -69,9 +68,6 @@ history.
 
 ## Optional features
 
-- **Pangram** (AI-detection highlights): put `PANGRAM_API_KEY=...` in `pangram/.env`. Needs
-  `python3` and a [Pangram](https://www.pangram.com) API key. Each check uses Pangram
-  credits.
 - **Notion push**: put `NOTION_API_KEY=...` in a `.env` file in this folder, and share the
   target page with that Notion integration. The push replaces the page's content with the
   file's, after showing you a preview.
@@ -80,10 +76,10 @@ history.
 ## Where your data goes
 
 - Everything runs on your machine. The server listens on localhost only.
-- History snapshots, comments and Pangram scores are kept in `data/` inside this folder,
+- History snapshots and comments are kept in `data/` inside this folder,
   which is gitignored. It holds full copies of the documents you open, so treat it like the
   documents themselves. `EDITOR_DATA_DIR` moves it.
-- Text leaves your machine only when you run a Pangram check or a Notion push.
+- Text leaves your machine only when you run a Notion push.
 
 ## Development
 
