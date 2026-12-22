@@ -118,8 +118,12 @@ class Outbox {
       const wait = this.last + this.gapMs - Date.now();
       if (wait > 0) await Bun.sleep(wait);
       const batch = this.queue.splice(0);
-      const body = batch.map((b) => b.text).join(SEPARATOR);
-      const ok = await post(this.watcher, this.header ? `${this.header}\n${body}` : body);
+      // One-line notices (events.ts) go one per line, under the header or,
+      // when there's only one, after it on the same line.
+      const oneLine = batch.every((b) => !b.text.includes("\n"));
+      const body = batch.map((b) => b.text).join(oneLine ? "\n" : SEPARATOR);
+      const sep = oneLine && batch.length === 1 ? " " : "\n";
+      const ok = await post(this.watcher, this.header ? `${this.header}${sep}${body}` : body);
       this.last = Date.now();
       for (const b of batch) b.resolve(ok);
     }

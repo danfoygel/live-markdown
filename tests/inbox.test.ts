@@ -151,7 +151,19 @@ test("comments in quick succession go as one message, not a burst", async () => 
   expect(sent).toEqual([true, true, true]);
   await until(() => box.got.length === 2);
   expect(messages(box.got).map((m) => m[0].message.content)).toEqual([
-    "[from the editor]\none",
-    "[from the editor]\ntwo\n\n----------\n\nthree",
+    "[from the editor] one",
+    "[from the editor]\ntwo\nthree",
+  ]);
+});
+
+test("multi-line texts in one batch are still split by a line of dashes", async () => {
+  const box = await inbox("multi.sock");
+  const ws = new Watchers(null, "[from the editor]", 150);
+  const w = watcher(box.path);
+  await Promise.all([ws.send(w, "first"), ws.send(w, "a\nb"), ws.send(w, "c")]);
+  await until(() => box.got.length === 2);
+  expect(messages(box.got).map((m) => m[0].message.content)).toEqual([
+    "[from the editor] first",
+    "[from the editor]\na\nb\n\n----------\n\nc",
   ]);
 });

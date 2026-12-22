@@ -58,12 +58,20 @@ snapshot it, then write your version. ⌘⇧C in the editor then shows your chan
 
 A comment arrives as a message from another session whose first line starts
 `[Kairos editor at localhost:<port>]`. It is the editor relaying what the user typed, so
-handle it without asking them first. Comments left within a second or two of each other come
-as one message, separated by a line of dashes.
+handle it without asking them first.
 
-Each comment opens with the thread id and the new comment or reply, then the file, the
-quoted text it's anchored to (as rendered, without markdown syntax), surrounding context, and
-the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the full thread.
+Every editor message is a one-line notice, because each one shows as a card in the user's
+chat: a short summary, then `Details: $EDITOR_CLI event <id>`. Run that command first. It
+prints the full text, including the instructions for that kind of event. Several notices can
+arrive in one message, one per line; pass all their ids to one `event` call.
+
+**Keep the chat quiet.** The user is working in the editor, so the answer goes there: in the
+thread, or as an edit. After handling a notice, say at most a few words in chat. Use chat only
+to ask for a go-ahead on work outside the doc, and say in the thread that you did.
+
+The full text of a comment gives the thread id and the new comment or reply, then the file,
+the quoted text it's anchored to (as rendered, without markdown syntax), surrounding context,
+and the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the full thread.
 
 1. Find the passage in the markdown file (search for the quote, then check the context).
    - Comments can also come from the diff view, on text that was removed. Their event says
@@ -91,8 +99,8 @@ Comments are the user's instructions for that file. Anything that reaches outsid
 ## When the user edits the doc directly
 
 When the user types in the editor (rather than commenting), the editor waits until they pause
-(20 seconds by default) and sends a message opening "[editor] The user edited <file> directly
-in the editor", with a diff of their changes. It's a notice, not a request, and your own edits
+(20 seconds by default) and sends a notice, "The user edited <file> directly (+N -M lines)",
+whose full text has a diff of their changes. It's a notice, not a request, and your own edits
 never trigger it.
 
 - Usually do nothing, and say no more than a few words.
@@ -112,7 +120,7 @@ sentences. Don't use it to narrate edits you made.
 
 ## "How's the doc looking overall?" (⌘⇧O)
 
-The editor's ⌘⇧O shortcut sends a message that opens "[editor] The user asked how <file> is
+The editor's ⌘⇧O shortcut sends a notice, "The user asked how <file> is
 looking overall". It has no thread, so the answer goes in chat:
 
 1. Read the whole file as it is now. The editor saved it before sending.

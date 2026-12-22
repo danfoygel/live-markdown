@@ -7,6 +7,7 @@
 //   bun cli.ts start                          start the server in the background
 //   bun cli.ts status                         server, watchers, waiting comments
 //   bun cli.ts context                        file + selection open in the editor
+//   bun cli.ts event <id>                     the full text behind a one-line editor notice
 //   bun cli.ts comments [file] [--all]        list comment threads (open ones by default)
 //   bun cli.ts show <thread>                  one thread in full
 //   bun cli.ts working <thread>               show "Claude is working" on a thread
@@ -184,6 +185,14 @@ async function main(argv: string[]): Promise<number> {
       );
       if (!list.length) console.log("No comment threads.");
       for (const t of list) printThread(t);
+      return 0;
+    }
+    case "event": {
+      // Several notices can come in one message; each id is printed in turn.
+      if (!args.length) throw new Error("usage: event <id> [<id> ...]");
+      const texts = [];
+      for (const id of args) texts.push((await call<{ text: string }>(`/api/events/${id}`)).text);
+      console.log(texts.join("\n\n----------\n\n"));
       return 0;
     }
     case "show": {

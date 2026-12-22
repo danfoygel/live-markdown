@@ -28,6 +28,7 @@ import {
   urlPath,
 } from "./files";
 import { EditNotifier, formatEditsForClaude } from "./edits";
+import { diffSize, EventLog, notice, preview } from "./events";
 import { fileCommits, isDirty } from "./git";
 import * as history from "./history";
 import * as pangram from "./pangram";
@@ -52,10 +53,10 @@ const claudes: ClaudeSocket[] = [];
 // Sessions that registered their inbox socket instead of holding a Monitor open.
 // An inbox message reaches the session labeled as another session's, so it
 // opens by saying where it's from.
-const watchers = new Watchers(
-  join(DATA_DIR, "watchers.json"),
-  `[Kairos editor at localhost:${PORT}] Relayed by the editor server to the session watching this file (the editor-watch skill says how to handle it).`,
-);
+const watchers = new Watchers(join(DATA_DIR, "watchers.json"), `[Kairos editor at localhost:${PORT}]`);
+// Inbox messages show as cards in the session's chat, so they carry one line
+// each, and the full text waits here for `cli.ts event` (events.ts).
+const events = new EventLog(join(DATA_DIR, "events.json"));
 
 // Whether a session watches this file, by either route.
 const watched = (path: string) =>
@@ -94,7 +95,17 @@ function broadcastClaude(): void {
 // that opened a doc has its context), the most recently attached first within
 // each. A session whose inbox has gone is dropped and the next one tried.
 // Returns whether anyone received it.
-async function sendToClaude(path: string, text: string): Promise<boolean> {
+//
+// With a `summary`, an inbox gets only that and the command for the full text,
+// stored as one event however many sessions are tried. A Monitor still gets
+// the full text: its events show in a tool's output, not as chat cards.
+async function sendToClaude(path: string, text: string, summary?: string): Promise<boolean> {
+  let short: string | undefined;
+  const inboxText = () => {
+    if (!summary) return text;
+    short ??= notice(summary, events.add(path, text).id, CLI);
+    return short;
+  };
   const targets = [
     ...claudes
       .filter((c) => !c.data.file || c.data.file === path)
@@ -107,7 +118,7 @@ async function sendToClaude(path: string, text: string): Promise<boolean> {
       exact: w.file === path,
       since: w.since,
       send: async () => {
-        if (await watchers.send(w, text)) return true;
+        if (await watchers.send(w, inboxText())) return true;
         if (watchers.remove(w.socket)) broadcastClaude();
         return false;
       },
@@ -123,9 +134,15 @@ async function sendToClaude(path: string, text: string): Promise<boolean> {
 // unless a reply has put it there, and been sent, since.
 async function deliver(t: Thread): Promise<boolean> {
   const messages = t.messages.length;
-  const text = comments.formatForClaude(t, displayPath(t.path), CLI);
+  const display = displayPath(t.path);
+  const text = comments.formatForClaude(t, display, CLI);
+  const last = t.messages[t.messages.length - 1];
+  const summary =
+    t.messages.length === 1
+      ? `New comment on ${display} (${t.id}): ${preview(last.body)}`
+      : `New reply on ${display} (${t.id}): ${preview(last.body)}`;
   comments.setState(t.id, "delivered");
-  const ok = await sendToClaude(t.path, text);
+  const ok = await sendToClaude(t.path, text, summary);
   if (!ok) {
     const now = comments.getThread(t.id);
     if (now?.state === "delivered" && now.messages.length === messages)
@@ -152,6 +169,7 @@ function deliverDropped(path: string, dropped: string[]): Promise<boolean> {
       `If it was yours, re-read the file and reapply it on top of their text. The dropped version of each block:`,
       ...dropped.map((t, k) => `--- dropped block ${k + 1} ---\n${t}\n--- end ---`),
     ].join("\n"),
+    `Part of an edit to ${displayPath(path)} was lost (${n} ${blocks} kept as the user typed them)`,
   );
 }
 
@@ -166,7 +184,11 @@ const edits = new EditNotifier({
   maxWaitMs: envMs("EDITOR_EDIT_MAX_WAIT_MS", 120_000),
   isWatched: (path) => watched(path),
   send: (path, parts) =>
-    sendToClaude(path, formatEditsForClaude(parts, displayPath(path), path, CLI)),
+    sendToClaude(
+      path,
+      formatEditsForClaude(parts, displayPath(path), path, CLI),
+      `The user edited ${displayPath(path)} directly (${diffSize(parts)})`,
+    ),
 });
 
 function pendingThreads(file: string | null): Thread[] {
@@ -320,7 +342,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     const path = resolvePath(b.path);
     if (!path) return bad("not a markdown path");
     const text = comments.formatAskForClaude(path, displayPath(path));
-    return json({ delivered: await sendToClaude(path, text) });
+    const summary = `The user asked how ${displayPath(path)} is looking overall`;
+    return json({ delivered: await sendToClaude(path, text, summary) });
   }
 
   if (p === "/api/open" && method === "POST") {
@@ -384,6 +407,13 @@ async function api(req: Request, url: URL): Promise<Response> {
     await deliver(t);
     broadcastThreads(path);
     return json({ thread: comments.getThread(t.id) });
+  }
+
+  // The full text behind a one-line inbox notice (cli.ts `event`).
+  const eventMatch = p.match(/^\/api\/events\/(ev_\w+)$/);
+  if (eventMatch && method === "GET") {
+    const ev = events.get(eventMatch[1]);
+    return ev ? json(ev) : bad(`no event ${eventMatch[1]} (only the latest 200 are kept)`, 404);
   }
 
   // Claude starts a thread (cli.ts `comment`), anchored to a quote from the
