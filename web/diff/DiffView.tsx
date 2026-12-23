@@ -33,7 +33,7 @@ import type { Anchor, Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
 import { domMatches, paintMatches } from "../lib/domFind";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
-import { MarginCards, useCommentMargin } from "../components/Margin";
+import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
 import { locate, makeAnchor, makePointAnchor } from "../editor/anchor";
 import type { BlockEdit } from "../editor/blockEdit";
 import type { PlainText } from "../editor/plaintext";
@@ -340,7 +340,7 @@ type Props = {
   mode: "inline" | "split";
   oldLabel: string;
   onUndo?: (newText: string) => void;
-  /** Comments and editing; without them the diff is read-only (the Sync dialog's) */
+  /** Comments and editing; without them the diff is read-only */
   review?: Review;
   /** ⌘F, while the bar is open and this view is showing */
   find?: FindRequest | null;
@@ -349,6 +349,8 @@ type Props = {
 
 type Review = {
   path: string;
+  /** False for a file outside a git repo, which can't be commented on */
+  canComment: boolean;
   threads: Thread[];
   showResolved: boolean;
   listening: boolean;
@@ -694,6 +696,10 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
   };
 
   const commentOnSelection = () => {
+    if (review && !review.canComment) {
+      review.onError(NEEDS_REPO);
+      return;
+    }
     // In a block being edited: finish the edit, then comment on the
     // selection in it (or the whole block).
     const e = editingRef.current;

@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "path": "README.md",
+  "threads": [
+    {
+      "id": "t_bafa3bf2",
+      "anchor": {
+        "exact": "The editor is useful without Claude too:",
+        "prefix": " one was watching.\n\nThe editor\n\n",
+        "suffix": "\n\nRich editing with a \"/\" comman",
+        "start": 3882
+      },
+      "messages": [
+        {
+          "id": "m_e0744607",
+          "author": "you",
+          "body": "Remove this section",
+          "ts": "2026-12-23T04:07:02.199Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_2b9a2b5a",
+      "createdAt": "2026-12-23T04:07:02.199Z",
+      "updatedAt": "2026-12-23T04:07:08.202Z",
+      "done": true
+    },
+    {
+      "id": "t_b79b7dda",
+      "anchor": {
+        "exact": "Threads on a doc outside a repo are kept in data/.",
+        "prefix": "u can commit them with the doc. ",
+        "suffix": "\n\nVersion history is kept in dat",
+        "start": 4622
+      },
+      "messages": [
+        {
+          "id": "m_43c067ac",
+          "author": "you",
+          "body": "Remove this feature - we don't need it.",
+          "ts": "2026-12-23T04:08:43.742Z"
+        },
+        {
+          "id": "m_7ad691c8",
+          "author": "claude",
+          "body": "That's a code change (server/comments.ts plus a test, maybe 40 lines). Proposal: docs outside a git repo can't be commented on, the editor says so, and the data-folder storage and its migration go. Existing threads in data/comments would be dropped. Thumbs-up to go ahead, or reply if you'd rather keep comments on those docs in a .comments/ folder beside the doc.",
+          "ts": "2026-12-23T04:08:55.219Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_5d6ebf07",
+          "author": "claude",
+          "body": "Done. Comments now live only in the doc's repo; outside a repo the server refuses new threads and the editor shows \"Comments need a git repo\". The data-folder storage and migration are gone, tests updated, all 251 pass. It's on this branch, so the running editor (from the main checkout) won't show it until it's merged.",
+          "ts": "2026-12-23T04:11:56.699Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_aa3b4641",
+      "createdAt": "2026-12-23T04:08:43.742Z",
+      "updatedAt": "2026-12-23T04:11:56.699Z"
+    },
+    {
+      "id": "t_cd35c8a6",
+      "anchor": {
+        "exact": "push a doc to Notion",
+        "prefix": "aves your machine only when you ",
+        "suffix": ".\n\nNotion push (optional)\n\nPut N",
+        "start": 4905
+      },
+      "messages": [
+        {
+          "id": "m_3e5f2049",
+          "author": "you",
+          "body": "huh?",
+          "ts": "2026-12-23T04:09:00.524Z"
+        },
+        {
+          "id": "m_f1aae852",
+          "author": "claude",
+          "body": "It meant the optional Notion push (the Sync button), which copies a doc to a Notion page. I reworded this line to point at it and made the Notion section below say what it does.",
+          "ts": "2026-12-23T04:09:10.309Z"
+        },
+        {
+          "id": "m_a131fcde",
+          "author": "claude",
+          "body": "This line is gone now that Notion push is removed. The README just says no text leaves your machine.",
+          "ts": "2026-12-23T04:14:57.076Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_aa3b4641",
+      "createdAt": "2026-12-23T04:09:00.524Z",
+      "updatedAt": "2026-12-23T04:14:57.077Z"
+    },
+    {
+      "id": "t_fc48bf0f",
+      "anchor": {
+        "exact": "Notion push (optional)\n\n",
+        "prefix": "when you push a doc to Notion.\n\n",
+        "suffix": "Put NOTION_API_KEY=... in a .env",
+        "start": 4928
+      },
+      "messages": [
+        {
+          "id": "m_75bab6f5",
+          "author": "you",
+          "body": "Complete remove this feature.",
+          "ts": "2026-12-23T04:09:17.625Z"
+        },
+        {
+          "id": "m_b0d450cd",
+          "author": "claude",
+          "body": "That means code changes: delete server/sync.ts and server/notion-md.ts (about 430 lines), the Sync button and panel, their API routes and types, the .env entry, and the Notion mentions in the skill and this README. Thumbs-up to go ahead.",
+          "ts": "2026-12-23T04:09:27.368Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_f3843d22",
+          "author": "claude",
+          "body": "Done. Notion push is gone: server/sync.ts and notion-md.ts, the Sync button, panel and push dialog, the API routes, types, the \"last push\" diff option, its CSS and tests, and the mentions in the README, skill and bugflow notes. The Google Docs stub went with it. Tests and type check pass. On this branch, not in the running editor yet.",
+          "ts": "2026-12-23T04:13:55.368Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_93362a94",
+      "createdAt": "2026-12-23T04:09:17.625Z",
+      "updatedAt": "2026-12-23T04:13:55.368Z"
+    },
+    {
+      "id": "t_d642e24b",
+      "anchor": {
+        "exact": "call it the Kairos editor",
+        "prefix": "'s messages and the skill still ",
+        "suffix": ". Nearly all of the code was wri",
+        "start": 5599
+      },
+      "messages": [
+        {
+          "id": "m_e37ddf8a",
+          "author": "you",
+          "body": "Update this - I don't want any references to Kairos.",
+          "ts": "2026-12-23T04:09:49.831Z"
+        },
+        {
+          "id": "m_8216ba40",
+          "author": "claude",
+          "body": "Done in the README. The app still says Kairos in about 20 places in 9 files: page titles, server and CLI messages, the skill, code comments and test strings. I'd rename all of it to Live Markdown, changing the editor's message prefix and the skill together so they keep matching. Thumbs-up to go ahead.",
+          "ts": "2026-12-23T04:10:03.869Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_3c377151",
+          "author": "claude",
+          "body": "Done. Kairos is gone from the app, skill and tests: page titles, server and CLI messages, the package name, code comments and test strings all say Live Markdown now. The editor's message prefix and the skill changed together. Once this is merged, restart the editor's server so its messages match the updated skill.",
+          "ts": "2026-12-23T04:14:53.231Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_93362a94",
+      "createdAt": "2026-12-23T04:09:49.831Z",
+      "updatedAt": "2026-12-23T04:14:53.231Z"
+    }
+  ]
+}

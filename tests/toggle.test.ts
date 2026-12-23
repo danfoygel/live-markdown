@@ -3,7 +3,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection, type Command } from "@tiptap/pm/state";
-import { toNotionMarkdown } from "../server/notion-md";
 import { flatten } from "../web/diff/engine";
 import {
   exitToggle,
@@ -167,12 +166,6 @@ describe("toggle markdown", () => {
       ["item", 1],
       ["para", 0],
     ]);
-  });
-
-  test("Notion gets <details> with tab-indented children", () => {
-    expect(toNotionMarkdown(TOGGLE)).toBe(
-      "# Doc\n<details>\n<summary>Title with **bold**</summary>\n\tFirst line wrapped.\n\t- star bullet\n\t- another\n</details>\nAfter.\n",
-    );
   });
 });
 

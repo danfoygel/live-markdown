@@ -17,7 +17,7 @@ export type Snapshot = {
   ts: string;
   author: Author;
   hash: string;
-  /** Short human label, e.g. "Claude edit" or "Pushed to Notion" */
+  /** Short human label, e.g. "Claude edit" or "Restored the last commit" */
   label?: string;
 };
 
@@ -70,16 +70,6 @@ export type Thread = {
   done?: boolean;
   createdAt: string;
   updatedAt: string;
-};
-
-export type SyncTarget = "notion" | "gdoc";
-
-export type SyncLink = {
-  target: SyncTarget;
-  id: string;
-  url: string;
-  title: string;
-  lastPush?: { at: string; localHash: string; snapshot?: string; remote: string };
 };
 
 // Server -> editor websocket messages.

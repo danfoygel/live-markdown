@@ -29,7 +29,7 @@ that Dan labels `bug`; Dan writes and merges the PRs.
   drop or rewrite them in a way that loses a thread or its anchor.
 - The server reads and writes any markdown file on the machine: `server/guard.ts` (Origin and Host checks) and the
   path rules in `server/files.ts` must not loosen, and it must listen on localhost only.
-- Text leaves the machine only on an explicit Notion push (`server/sync.ts`), after a preview.
+- Text never leaves the machine: the editor has no feature that sends a doc anywhere.
 - `cli.ts` commands and `skills/editor-watch/SKILL.md` must stay in step: the skill documents every command.
 
 ## Risk
@@ -37,7 +37,7 @@ that Dan labels `bug`; Dan writes and merges the PRs.
 High risk: `server/guard.ts`, `server/files.ts` and `server/versions.ts` (which files can be read or written),
 `server/store.ts`, `server/history.ts` and `server/comments.ts` (stored history and threads, which must never be
 lost), `server/assets.ts` (writes images beside docs), `server/inbox.ts` and `cli.ts` (messages into Claude sessions),
-`server/sync.ts` (overwrites a Notion page), `skills/` (instructions a Claude session follows), and the dependency
+`skills/` (instructions a Claude session follows), and the dependency
 files (`package.json`, `bun.lock`, `bunfig.toml`'s release-age floor).
 
 ## Fix

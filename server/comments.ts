@@ -2,12 +2,10 @@
 // (exact quote plus surrounding context), so it survives edits around it.
 // The server doesn't track positions; the editor re-anchors on every change.
 //
-// Threads on a file in a git repo live in that repo, beside the doc's own
-// history: <repo>/.comments/<path in repo>.json, meant to be committed with
-// the doc. The markdown file itself stays clean. Files outside a repo keep
-// their threads in the editor's data folder, keyed by absolute path, as
-// before. A data-folder file for a doc that is in a repo moves into the repo
-// the first time it's read.
+// Threads live in the doc's git repo, beside the doc's own history:
+// <repo>/.comments/<path in repo>.json, meant to be committed with the doc.
+// The markdown file itself stays clean. A doc outside a repo can't be
+// commented on: it has no threads, and starting one is refused.
 //
 // The repo's file can change under the server (a pull, a branch switch), so
 // it's re-read whenever its modification time isn't the one last seen.
@@ -26,19 +24,22 @@ import {
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Anchor, CommentMessage, Thread, ThreadState } from "../shared/types";
 import { repoRootOf } from "./files";
-import { DATA_DIR, REPO_ROOT, fileKey, randomId, readJSON } from "./store";
+import { DATA_DIR, REPO_ROOT, randomId, readJSON } from "./store";
 
 /** The JSON stored for one doc. Threads omit `path`: it's the doc's, and absolute. */
 type StoredFile = {
   version: 1;
-  /** The doc's path in its repo, or its absolute path outside one */
+  /** The doc's path in its repo */
   path: string;
   threads: Omit<Thread, "path">[];
 };
 
+/** `file` is "" for a doc outside a repo, which has no threads. */
 type Loaded = { doc: string; file: string; threads: Thread[]; mtime: number };
 
 const SIDECAR_DIR = ".comments";
+
+export const NEEDS_REPO = "Comments need a git repo, and this file isn't in one.";
 
 const real = (p: string) => {
   try {
@@ -80,7 +81,6 @@ function* jsonFiles(dir: string): Generator<string> {
 export class CommentStore {
   private loaded = new Map<string, Loaded>();
   private threadDoc = new Map<string, string>();
-  private legacyDir: string;
   private knownFile: string;
   private known: Set<string>;
 
@@ -89,71 +89,51 @@ export class CommentStore {
     private repoRoot: string | null,
     private rootOf: (doc: string) => string | null = repoRootOf,
   ) {
-    this.legacyDir = join(dataDir, "comments");
     this.knownFile = join(dataDir, "comments-known.json");
     this.known = new Set(readJSON<string[]>(this.knownFile, []));
     // Index every stored thread at startup, so CLI calls by thread id work
     // before the file has been opened in this server run: docs seen before,
-    // the data folder, and the threads committed in the main repo.
+    // and the threads committed in the main repo.
     for (const doc of this.known) this.load(doc);
-    for (const f of jsonFiles(this.legacyDir)) {
-      const s = readJSON<StoredFile | null>(f, null);
-      if (s?.path && isAbsolute(s.path)) this.load(s.path);
-    }
     if (repoRoot) {
       const dir = join(repoRoot, SIDECAR_DIR);
       for (const f of jsonFiles(dir)) this.load(join(repoRoot, relative(dir, f).replace(/\.json$/, "")));
     }
   }
 
-  /** Where a doc's threads are stored, and the doc's path as recorded there. */
-  location(doc: string): { file: string; path: string; inRepo: boolean } {
+  /** Where a doc's threads are stored, and the doc's path as recorded there; null outside a repo. */
+  location(doc: string): { file: string; path: string } | null {
     const root = this.rootOf(doc);
-    if (root) {
-      const rel = relative(real(root), real(doc));
-      if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
-        return {
-          file: join(root, SIDECAR_DIR, `${rel}.json`),
-          path: rel.split(sep).join("/"),
-          inRepo: true,
-        };
-      }
-    }
-    return { file: this.legacyFile(doc), path: doc, inRepo: false };
+    if (!root) return null;
+    const rel = relative(real(root), real(doc));
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+    return { file: join(root, SIDECAR_DIR, `${rel}.json`), path: rel.split(sep).join("/") };
   }
 
-  private legacyFile(doc: string): string {
-    return join(this.legacyDir, `${fileKey(doc)}.json`);
+  /** Whether threads can be started on this doc: it's in a git repo. */
+  canComment(doc: string): boolean {
+    return this.location(doc) !== null;
   }
 
   private load(doc: string): Loaded {
-    const { file, inRepo } = this.location(doc);
-    const mtime = mtimeOf(file);
+    const file = this.location(doc)?.file ?? "";
+    const mtime = file ? mtimeOf(file) : 0;
     const cached = this.loaded.get(doc);
     if (cached && cached.file === file && cached.mtime === mtime) return cached;
 
-    let stored = readJSON<StoredFile | null>(file, null);
-    let migrated = false;
-    if (!stored && inRepo) {
-      stored = readJSON<StoredFile | null>(this.legacyFile(doc), null);
-      migrated = !!stored?.threads?.length;
-    }
+    const stored = file ? readJSON<StoredFile | null>(file, null) : null;
     const threads: Thread[] = (stored?.threads ?? []).map((t) => ({ ...t, path: doc }));
     if (cached) for (const t of cached.threads) this.threadDoc.delete(t.id);
     for (const t of threads) this.threadDoc.set(t.id, doc);
     const l: Loaded = { doc, file, threads, mtime };
     this.loaded.set(doc, l);
-    if (migrated) {
-      this.persist(l);
-      try {
-        unlinkSync(this.legacyFile(doc));
-      } catch {}
-    }
     return l;
   }
 
   private persist(l: Loaded): void {
-    const { path } = this.location(l.doc);
+    const loc = this.location(l.doc);
+    if (!loc) return;
+    const { path } = loc;
     if (!l.threads.length) {
       // No threads left: no file, rather than an empty one in the repo.
       if (existsSync(l.file)) {
@@ -178,7 +158,7 @@ export class CommentStore {
 
   // Removes the folders under .comments/ that deleting a file left empty.
   private pruneEmptyDirs(dir: string): void {
-    while (dir.includes(`${sep}${SIDECAR_DIR}`) && dir !== this.legacyDir) {
+    while (dir.includes(`${sep}${SIDECAR_DIR}`)) {
       try {
         rmdirSync(dir); // fails, and stops here, unless the folder is empty
       } catch {
@@ -217,6 +197,7 @@ export class CommentStore {
     baseSnapshot?: string,
     author: "you" | "claude" = "you",
   ): Thread {
+    if (!this.canComment(doc)) throw new Error(NEEDS_REPO);
     const now = new Date().toISOString();
     const t: Thread = {
       id: randomId("t"),
@@ -318,6 +299,7 @@ export class CommentStore {
 const store = new CommentStore(DATA_DIR, REPO_ROOT);
 
 export const threadsFor = (doc: string) => store.threadsFor(doc);
+export const canComment = (doc: string) => store.canComment(doc);
 export const allThreads = () => store.allThreads();
 export const getThread = (id: string) => store.getThread(id);
 export const createThread: CommentStore["createThread"] = (...a) => store.createThread(...a);

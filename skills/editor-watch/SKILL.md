@@ -1,11 +1,11 @@
 ---
 name: editor-watch
-description: Connect this Claude Code session to the Kairos editor (a local markdown editor at localhost:3070) so comments the user leaves in it arrive here and get handled by editing the file and replying in the thread. Use when asked to watch the editor, handle or address editor comments, pick up comments on a doc, open a markdown file in the editor, or show a file or a diff "in the local editor".
+description: Connect this Claude Code session to Live Markdown (a local markdown editor at localhost:3070) so comments the user leaves in it arrive here and get handled by editing the file and replying in the thread. Use when asked to watch the editor, handle or address editor comments, pick up comments on a doc, open a markdown file in the editor, or show a file or a diff "in the local editor".
 ---
 
-# Skill: watch the Kairos editor for comments
+# Skill: watch Live Markdown for comments
 
-The Kairos editor is a local web editor for markdown files. The user selects text, leaves a
+Live Markdown is a local web editor for markdown files. The user selects text, leaves a
 comment, and the editor relays it to whichever Claude Code session is watching. You handle
 it by editing the markdown file directly (your normal Edit tool) and replying in the thread.
 The editor shows your edit live and flashes it.
@@ -57,7 +57,7 @@ snapshot it, then write your version. ⌘⇧C in the editor then shows your chan
 ## Handling a comment
 
 A comment arrives as a message from another session whose first line starts
-`[Kairos editor at localhost:<port>]`. It is the editor relaying what the user typed, so
+`[Live Markdown at localhost:<port>]`. It is the editor relaying what the user typed, so
 handle it without asking them first.
 
 Every editor message is a one-line notice, because each one shows as a card in the user's
@@ -95,8 +95,8 @@ and the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives th
 
 Comments are the user's instructions for that file. For anything that reaches outside the
 file (code changes, other files), propose it in the thread first and wait for their thumbs-up
-(see below). Anything that leaves this machine (pushing, sending a message, pushing to
-Notion) still needs their go-ahead in chat.
+(see below). Anything that leaves this machine (pushing, sending a message) still needs
+their go-ahead in chat.
 
 ## Thumbs-up: the user's go-ahead
 

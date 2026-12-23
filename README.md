@@ -1,85 +1,109 @@
-# Local editor
+# Live Markdown
 
-A local, Notion-style editor for markdown files, built for writing with Claude. The file on
-disk stays the source of truth. You edit rendered text in the browser, Claude edits the same
-file with its normal tools, and the editor keeps the two in sync.
+A local, Notion-style editor for markdown files, built for writing with Claude Code. You read
+and edit the rendered page in a browser. Claude edits the same file on disk with its normal
+tools. You talk to Claude by leaving comments in the page, and it answers in the thread.
 
-It was built at [Kairos](https://kairos-project.org) as an internal tool, where it's called
-the Kairos editor (the name the app and its messages still use), and is shared here as is.
-Nearly all of the code was written by Claude.
+The file on disk stays the source of truth. Nothing is uploaded, and the markdown stays plain
+markdown.
 
-## What it does
+## How it works
 
-- **Rich editing** with a "/" command menu, a selection toolbar, toggles, tables, task lists
-  and images. A raw markdown mode is one shortcut away.
-- **Small saves.** A save rewrites only the blocks you changed, and everything else goes back
-  to disk byte for byte, so git diffs stay small and nobody's formatting gets rewritten.
-- **Live reload.** When Claude (or anything else) changes the file on disk, the page updates
-  and the changed blocks flash. If you were typing at the same moment, the two edits are
-  merged block by block.
-- **Rendered diffs**, inline or side by side, against the last commit, any commit, any local
-  version, or "before Claude's latest edits" (⌘⇧C). Each change has an Undo button.
-- **Local version history** of every save and every outside edit, labeled you or Claude, with
-  restore.
-- **Comments for Claude.** Select text, leave a comment, and a watching Claude Code session
-  edits the file and replies in the thread.
-- **Optional extra**: a one-way push to a linked Notion page.
+A Claude Code skill, `editor-watch`, ties a Claude Code session to the editor:
 
-## Quick start
+1. You ask Claude to open a file in the editor. It opens the page and starts watching it.
+2. You select text and leave a comment, such as "tighten this" or "is this claim right?".
+3. The editor sends the comment to that Claude session, even if it's idle.
+4. Claude edits the file and marks the comment done, or replies in the thread. The page
+   updates live and the changed text flashes.
+5. Press ⌘⇧C to see exactly what Claude changed, with an Undo button on each change.
 
-You need [Bun](https://bun.sh) and git.
+You stay in the editor the whole time. Claude keeps the chat quiet and answers in the doc.
 
-```bash
-git clone https://github.com/jesenator/local-editor.git ~/local-editor
-```
+## Setup
 
-```bash
-cd ~/local-editor && bun install
-```
+You need [Bun](https://bun.sh), git, and Claude Code.
 
-```bash
-bun ~/local-editor/cli.ts open path/to/doc.md --browser
-```
-
-`open` starts the server if it isn't running (port 3070, or `EDITOR_PORT`) and prints the
-page's URL. Add `--create` to start a new empty file. Run `bun ~/local-editor/cli.ts` with
-no arguments to see every command.
-
-## Using it with Claude Code
-
-Comments reach Claude through Claude Code's session messaging, so the session has to be the
-one that opens the file.
-
-1. Copy the skill into your Claude Code skills folder:
+1. Clone the repo and install its packages:
 
    ```bash
-   mkdir -p ~/.claude/skills && cp -r ~/local-editor/skills/editor-watch ~/.claude/skills/
+   git clone https://github.com/danfoygel/live-markdown.git ~/Dev/live-markdown
    ```
 
-2. If you cloned somewhere other than `~/local-editor`, open
-   `~/.claude/skills/editor-watch/SKILL.md` and change the path on its `EDITOR_CLI` line.
-3. In a Claude Code session, ask Claude to open a markdown file in the editor. It runs
-   `cli.ts open`, shows you the page, and starts watching.
-4. Select text in the editor and leave a comment. Claude edits the file and either replies
-   or marks the comment done. Press ⌘⇧C to see exactly what it changed.
+   ```bash
+   cd ~/Dev/live-markdown && bun install
+   ```
 
-The editor also works without Claude Code, as a plain markdown editor with diffs and
-history.
+2. Link the skill into your Claude Code skills folder. A link, rather than a copy, picks up
+   changes when you pull:
 
-## Optional features
+   ```bash
+   mkdir -p ~/.claude/skills && ln -s ~/Dev/live-markdown/skills/editor-watch ~/.claude/skills/editor-watch
+   ```
 
-- **Notion push**: put `NOTION_API_KEY=...` in a `.env` file in this folder, and share the
-  target page with that Notion integration. The push replaces the page's content with the
-  file's, after showing you a preview.
-- **Google Docs push** is not included in this copy. It depends on internal tooling.
+3. If you cloned somewhere other than `~/Dev/live-markdown`, change the path on the
+   `EDITOR_CLI` line of `skills/editor-watch/SKILL.md`.
+
+That's all. Claude starts the editor's server when it first needs it.
+
+## Working with Claude
+
+Start a Claude Code session in the folder you're working in and ask it to open a file:
+
+> Open docs/proposal.md in the editor.
+
+Claude runs `cli.ts open`, shows you the page (in the Claude desktop app, in its browser pane;
+otherwise in your browser), and says it's watching. The editor's top bar shows "Claude
+watching". Then:
+
+- **Comment to ask for changes.** Select text, press ⌘⇧M (or the comment button over the
+  selection), and write what you want. If Claude did exactly that, it reacts with a check mark
+  and resolves the thread. If it has a question, or did something other than what you asked,
+  it replies.
+- **Reply to keep going.** Replies in a thread reach Claude the same way.
+- **Thumbs-up is a go-ahead.** Claude only edits the doc on its own. For work outside it, like
+  a code change or another file, it proposes the work in the thread. React with a thumbs-up
+  to tell it to go ahead. Anything that leaves your machine, like a git push, still needs a
+  yes in chat.
+- **Edit directly.** Type in the page as usual. When you leave the paragraph, Claude gets a
+  diff of what you changed. It fixes knock-on effects elsewhere in the file (a renamed term, a
+  number that no longer matches) and leaves your text alone. A request typed into the doc,
+  like "add an example here", is handled like a comment.
+- **Claude can start threads too,** when something needs your call: a question, a
+  contradiction, a change it disagrees with.
+- **Ask for an overall read.** ⌘⇧O asks Claude how the doc is looking. It answers in chat with
+  a few suggested changes and asks which to make.
+- **Refer to your selection in chat.** "Tighten this paragraph" in chat means the text you
+  have selected in the editor.
+- **Review Claude's work.** ⌘⇧C shows a rendered diff of Claude's latest round of edits. You
+  can also diff against the last commit, any commit, or any saved version, inline or side by
+  side, and comment on text in the diff.
+
+When Claude revises text you wrote, it can open the file on the diff from your version, so
+⌘⇧C shows its changes straight away.
+
+Other ways to start: "watch the editor" watches every file no session has opened, and
+"address my comments on proposal.md" picks up threads left while no one was watching.
+
+## When comments don't arrive
+
+Comments reach Claude through Claude Code's session messaging, so they go to the session that
+opened or watched the file. If `open` doesn't print a "Watching" line, that session can't
+receive them (for example, a Claude Code version without session messaging). Claude will tell you, and
+you can ask it to check for comments (`cli.ts comments`) after you leave one.
+
+`bun ~/Dev/live-markdown/cli.ts status` shows whether the server is up, which sessions are
+watching, and how many comments are waiting.
 
 ## Where your data goes
 
 - Everything runs on your machine. The server listens on localhost only.
-- History snapshots and comments are kept in `data/` inside this folder,
-  which is gitignored. It holds full copies of the documents you open, so treat it like the
-  documents themselves. `EDITOR_DATA_DIR` moves it.
-- Text leaves your machine only when you run a Notion push.
+- Comment threads are kept in the doc's git repo, in `.comments/<path in repo>.json`, so you
+  can commit them with the doc. A doc outside a git repo can't be commented on.
+- Version history is kept in `data/` inside this folder, which is gitignored. It holds full
+  copies of the documents you open, so treat it like the documents themselves.
+  `EDITOR_DATA_DIR` moves it.
+- No text leaves your machine.
 
 ## Development
 
@@ -92,13 +116,12 @@ bun run check-types
 ```
 
 `bun run dev` starts the server with hot reload. The page is in `web/`, the server in
-`server/`, and types shared by both in `shared/`.
+`server/`, types shared by both in `shared/`, and the skill in `skills/editor-watch/`.
 
-## Status
+## Origin
 
-This is a snapshot of a tool that is developed inside Kairos's private repository and
-exported here from time to time. Issues and pull requests are welcome, but may sit for a
-while.
+This is a fork of [local-editor](https://github.com/jesenator/local-editor). Nearly all of the
+code was written by Claude.
 
 ## License
 

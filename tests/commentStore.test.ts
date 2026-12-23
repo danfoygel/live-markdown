@@ -1,11 +1,10 @@
 // Comment threads live in the doc's repo, in .comments/<path>.json, so they're
-// committed with it (server/comments.ts).
+// committed with it, and docs outside a repo can't have any (server/comments.ts).
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CommentStore } from "../server/comments";
-import { fileKey } from "../server/store";
 import type { Anchor } from "../shared/types";
 
 const anchor: Anchor = { exact: "storage", prefix: "durable ", suffix: ".", start: 8 };
@@ -108,31 +107,14 @@ describe("CommentStore", () => {
     expect(s.react(t.id, "m_missing", true)).toBeUndefined();
   });
 
-  test("a doc outside any repo keeps its threads in the data folder", () => {
+  test("a doc outside any repo can't be commented on", () => {
     const doc = join(outside, "notes.md");
     writeFileSync(doc, "x\n");
-    make().createThread(doc, anchor, "q");
-    expect(existsSync(join(data, "comments", `${fileKey(doc)}.json`))).toBe(true);
-    expect(existsSync(join(outside, ".comments"))).toBe(false);
-  });
-
-  test("moves a repo doc's threads out of the data folder on first read", () => {
-    const doc = join(repo, "docs", "PLAN.md");
-    const legacy = join(data, "comments", `${fileKey(doc)}.json`);
-    mkdirSync(join(data, "comments"));
-    const thread = {
-      id: "t_old",
-      path: doc,
-      anchor,
-      messages: [{ id: "m_1", author: "you", body: "old", ts: "t" }],
-      state: "replied",
-      createdAt: "t",
-      updatedAt: "t",
-    };
-    writeFileSync(legacy, JSON.stringify({ path: doc, threads: [thread] }));
     const s = make();
-    expect(s.getThread("t_old")?.messages[0].body).toBe("old");
-    expect(existsSync(legacy)).toBe(false);
-    expect(existsSync(join(repo, ".comments", "docs", "PLAN.md.json"))).toBe(true);
+    expect(s.canComment(doc)).toBe(false);
+    expect(() => s.createThread(doc, anchor, "q")).toThrow("git repo");
+    expect(s.threadsFor(doc)).toEqual([]);
+    expect(existsSync(join(outside, ".comments"))).toBe(false);
+    expect(existsSync(join(data, "comments"))).toBe(false);
   });
 });

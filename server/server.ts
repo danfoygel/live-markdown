@@ -1,4 +1,4 @@
-// Kairos editor server: serves the web app, reads and writes local markdown
+// Live Markdown server: serves the web app, reads and writes local markdown
 // files, keeps local history, stores comments, and relays comments to a
 // watching Claude Code session: through the session's inbox socket (inbox.ts),
 // or over a WebSocket it opened with the Monitor tool (see
@@ -10,7 +10,7 @@
 import type { ServerWebSocket } from "bun";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
-import type { Anchor, Author, ServerEvent, SyncTarget, Thread } from "../shared/types";
+import type { Anchor, Author, ServerEvent, Thread } from "../shared/types";
 import app from "../web/index.html";
 import { IMAGE_TYPES, MAX_ASSET_BYTES, resolveAsset, saveAsset } from "./assets";
 import * as comments from "./comments";
@@ -35,7 +35,6 @@ import { originGuard } from "./guard";
 import { socketIdentity, Watchers } from "./inbox";
 import { anchorForQuote } from "./quoteAnchor";
 import { DATA_DIR, EDITOR_DIR, PORT } from "./store";
-import * as sync from "./sync";
 import { versionText } from "./versions";
 
 // The commands a comment tells Claude to run have to reach this server, so a
@@ -52,7 +51,7 @@ const claudes: ClaudeSocket[] = [];
 // Sessions that registered their inbox socket instead of holding a Monitor open.
 // An inbox message reaches the session labeled as another session's, so it
 // opens by saying where it's from.
-const watchers = new Watchers(join(DATA_DIR, "watchers.json"), `[Kairos editor at localhost:${PORT}]`);
+const watchers = new Watchers(join(DATA_DIR, "watchers.json"), `[Live Markdown at localhost:${PORT}]`);
 // Inbox messages show as cards in the session's chat, so they carry one line
 // each, and the full text waits here for `cli.ts event` (events.ts).
 const events = new EventLog(join(DATA_DIR, "events.json"));
@@ -408,6 +407,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body<{ path: string; anchor: Anchor; body: string }>(req);
     const path = resolvePath(b.path);
     if (!path || !b.body?.trim()) return bad("path and body required");
+    if (!comments.canComment(path)) return bad(comments.NEEDS_REPO);
     const t = comments.createThread(
       path,
       b.anchor,
@@ -436,6 +436,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!path) return bad("not a markdown path");
     if (!existsSync(path)) return bad(`no such file: ${path}`, 404);
     if (!String(b.body ?? "").trim()) return bad("comment body required");
+    if (!comments.canComment(path)) return bad(comments.NEEDS_REPO);
     const r = anchorForQuote(readInfo(path).text, String(b.quote ?? ""));
     if ("error" in r) return bad(r.error);
     const t = comments.createThread(
@@ -557,42 +558,6 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ context });
   }
 
-  if (p === "/api/sync" && method === "GET") {
-    const path = pathParam(url);
-    if (!path) return bad("not a markdown path");
-    return json({ links: sync.linksFor(path) });
-  }
-
-  const syncMatch = p.match(/^\/api\/sync\/(link|unlink|preview|push)$/);
-  if (syncMatch && method === "POST") {
-    const b = await body<{ path: string; target: SyncTarget; url?: string; force?: boolean }>(req);
-    const path = resolvePath(b.path);
-    if (!path || (b.target !== "notion" && b.target !== "gdoc"))
-      return bad("path and target required");
-    try {
-      if (syncMatch[1] === "link")
-        return json({ link: await sync.link(path, b.target, b.url ?? "") });
-      if (syncMatch[1] === "unlink") {
-        sync.unlink(path, b.target);
-        return json({ ok: true });
-      }
-      const text = readInfo(path).text;
-      if (syncMatch[1] === "preview") return json(await sync.preview(path, b.target, text));
-      const snap = history.addSnapshot(
-        path,
-        text,
-        readInfo(path).hash,
-        "you",
-        b.target === "notion" ? "Pushed to Notion" : "Pushed to Google Doc",
-      );
-      const link = await sync.push(path, b.target, text, { force: b.force, snapshot: snap.id });
-      broadcast({ type: "history", path });
-      return json({ link });
-    } catch (e) {
-      return bad(e instanceof Error ? e.message : String(e), 502);
-    }
-  }
-
   return bad("not found", 404);
 }
 
@@ -668,4 +633,4 @@ setInterval(async () => {
   if (watchers.all().length && (await watchers.prune())) broadcastClaude();
 }, 60_000).unref();
 
-console.log(`Kairos editor running at http://localhost:${server.port}`);
+console.log(`Live Markdown running at http://localhost:${server.port}`);

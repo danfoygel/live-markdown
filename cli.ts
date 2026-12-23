@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// CLI for the Kairos editor, mostly for Claude Code sessions.
+// CLI for Live Markdown, mostly for Claude Code sessions.
 //
 //   bun cli.ts open <file.md> [--browser] [--create] [--no-watch]
 //                                                        open a file (starts the server if needed) and,

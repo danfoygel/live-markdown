@@ -24,7 +24,7 @@ import {
 } from "react";
 import type { Anchor, Author, FileInfo, Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
-import { MarginCards, useCommentMargin } from "../components/Margin";
+import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
 import { api, onConnection, onServerEvent } from "../lib/api";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
 import { setImageSrcResolver } from "../markdown/schema";
@@ -613,6 +613,10 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
   const commentOnSelection = () => {
     const ed = editorRef.current;
     if (!ed) return;
+    if (!props.file.repoRoot) {
+      props.onError(NEEDS_REPO);
+      return;
+    }
     let { from, to } = ed.state.selection;
     // Right after a click, ProseMirror can still hold the previous selection
     // (seen on a fresh page and after cancelling a comment), so a collapsed
@@ -892,7 +896,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                   >
                     <input
                       value={captionValue}
-                      placeholder="Caption (becomes the Notion caption)"
+                      placeholder="Caption"
                       onChange={(e) => setCaptionValue(e.target.value)}
                       onBlur={applyCaption}
                       onKeyDown={(e) => {
