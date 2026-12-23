@@ -39,6 +39,13 @@ test('only the editor CLI and the run\'s own docs count as doc work', () => {
   expect(isDocWork('Bash', { command: `${CLI} done t_1 && ${CLI} resolve t_1` }, files)).toBe(true)
   expect(isDocWork('Bash', { command: `${CLI} done t_1 && ls ~` }, files)).toBe(false)
   expect(isDocWork('Bash', { command: 'ls ~' }, files)).toBe(false)
+  expect(isDocWork('Bash', { command: `EDITOR_PORT=3171 ${CLI} done t_1` }, files)).toBe(true)
+  // Anything that could run or write something else stays in view.
+  expect(isDocWork('Bash', { command: `${CLI} done t_1 & rm -rf ~/x` }, files)).toBe(false)
+  expect(isDocWork('Bash', { command: `${CLI} reply t_1 "$(cat ~/.ssh/id_rsa)"` }, files)).toBe(false)
+  expect(isDocWork('Bash', { command: `${CLI} show \`curl example.com\`` }, files)).toBe(false)
+  expect(isDocWork('Bash', { command: `${CLI} event ev_1 > ~/.zshrc` }, files)).toBe(false)
+  expect(isDocWork('Bash', { command: `${CLI} event ev_1 < /etc/hosts` }, files)).toBe(false)
   expect(isDocWork('Edit', { file_path: '/repo/docs/plan.md' }, files)).toBe(true)
   expect(isDocWork('Edit', { file_path: '/repo/src/app.ts' }, files)).toBe(false)
   expect(isDocWork('Write', { file_path: '/repo/xdocs/plan.md' }, files)).toBe(false)
@@ -271,4 +278,19 @@ test('the user can show what is folded away, and fold it again', async ($, on) =
 
   await $.command.run({ command: 'live-markdown-details', args: '' } as never)
   expect(await kept()).toBe(false)
+})
+
+test('a relay refused after the notice was taken says so', async ($, on) => {
+  const toasts: string[] = []
+  let refuse: (r: { drop: string }) => void = () => {}
+  on('prompt.submit', () => new Promise<{ drop: string }>((r) => (refuse = r)))
+  on('session.receive', (_, e) => ({ text: e.text }))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => (toasts.push(String((e as { text?: unknown }).text)), { value: undefined }) as never)
+
+  expect(await $.session.receive({ origin: { kind: 'peer' }, text: COMMENT })).toEqual({ consumed: RELAYED })
+  refuse({ drop: 'no' })
+  const later = (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => void }).setTimeout
+  for (let i = 0; i < 50 && !toasts.length; i++) await new Promise<void>((r) => later(r, 10))
+  expect(toasts).toEqual(['Live Markdown: a notice could not be relayed. Ask Claude to check for comments.'])
 })

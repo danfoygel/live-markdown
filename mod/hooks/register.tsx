@@ -101,12 +101,16 @@ export function parseNotices(text: string): Notice[] {
 /** Whether a tool call only works on the run's docs, so it may fold away. */
 export function isDocWork(tool: string, input: { command?: unknown; file_path?: unknown }, files: string[]): boolean {
   if (tool === 'Bash') {
+    const command = String(input.command ?? '')
+    // Nothing that runs or writes anything else: no substitution, redirection
+    // or background job. A reply quoting such a character stays in view.
+    if (/[`<>]|\$\(|(^|[^&])&([^&]|$)/.test(command)) return false
     // Each command of it runs the editor's CLI, and nothing else.
-    const parts = String(input.command ?? '')
+    const parts = command
       .split(/&&|\|\||[;|\n]/)
       .map((p) => p.trim())
       .filter(Boolean)
-    return parts.length > 0 && parts.every((p) => /^(bun\s+)?\S*cli\.ts\s+(event|show|comments|context|status|done|reply|resolve|comment)\b/.test(p))
+    return parts.length > 0 && parts.every((p) => /^(EDITOR_PORT=\d+\s+)?(bun\s+)?\S*cli\.ts\s+(event|show|comments|context|status|done|reply|resolve|comment)\b/.test(p))
   }
   if (tool === 'Read' || tool === 'Edit' || tool === 'Write') {
     const path = String(input.file_path ?? '')
@@ -253,7 +257,15 @@ export const register: Register = (on) => {
       (r) => (r.drop === undefined ? 'sent' : 'refused') as 'sent' | 'refused',
       () => 'failed' as const,
     )
-    void sent.then((how) => relaying.has(e.text) && relaying.set(e.text, how))
+    let isTaken = false
+    void sent.then((how) => {
+      if (relaying.has(e.text)) relaying.set(e.text, how)
+      // Refused after the mod had already taken it: the notice is lost, so
+      // say so, and the comment is still in the editor to ask about.
+      if (isTaken && how !== 'sent') {
+        void $.ui.toast('Live Markdown: a notice could not be relayed. Ask Claude to check for comments.')
+      }
+    })
     // It resolves as the turn starts or the prompt enters a running turn,
     // which can take until that turn ends: past a moment, it is under way.
     const outcome = await Promise.race([sent, $.clock.sleep(1500).then(() => 'under way')])
@@ -263,6 +275,7 @@ export const register: Register = (on) => {
       if (i >= 0) relayed.splice(i, 1)
       return next(e)
     }
+    isTaken = true
     await record($, notices)
     return { consumed: 'relayed as a live-markdown-status prompt' }
   }).catch(($, e, next) => {
