@@ -1,6 +1,6 @@
 // The document's rendered text (no markdown syntax), with a map back to
-// ProseMirror positions. Pangram scores this text and comments anchor to it,
-// so both stay attached to what you see, not to markdown characters.
+// ProseMirror positions. Comments anchor to this text, so they stay attached
+// to what you see, not to markdown characters.
 
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Section } from "../markdown/sections";
@@ -10,41 +10,13 @@ type Seg = { plain: number; pos: number; len: number; atom: boolean };
 export type PlainText = {
   text: string;
   segs: Seg[];
-  /** Plain-text ranges of blocks left out (Pangram exclusions) */
-  excludedBlocks: { from: number; to: number }[];
 };
 
-export function headingSections(doc: PMNode): { text: string; level: number }[] {
-  const out: { text: string; level: number }[] = [];
-  doc.descendants((n) => {
-    if (n.type.name === "heading")
-      out.push({ text: n.textContent.trim(), level: Number(n.attrs.level) });
-    return !n.isTextblock;
-  });
-  return out;
-}
-
-export function plainText(doc: PMNode, excluded: ReadonlySet<string> = new Set()): PlainText {
+export function plainText(doc: PMNode): PlainText {
   const segs: Seg[] = [];
-  const excludedBlocks: { from: number; to: number }[] = [];
   let text = "";
-  let excludeLevel: number | null = null;
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    if (node.type.name === "heading") {
-      const level = Number(node.attrs.level);
-      if (excludeLevel !== null && level <= excludeLevel) excludeLevel = null;
-      if (
-        excludeLevel === null &&
-        excluded.has(node.textContent.trim().replace(/:$/, "").toLowerCase())
-      ) {
-        excludeLevel = level;
-      }
-    }
-    if (excludeLevel !== null) {
-      excludedBlocks.push({ from: pos, to: pos + node.nodeSize });
-      return false;
-    }
     if (text.length) text += "\n\n";
     node.forEach((child, offset) => {
       const at = pos + 1 + offset;
@@ -71,7 +43,7 @@ export function plainText(doc: PMNode, excluded: ReadonlySet<string> = new Set()
     });
     return false;
   });
-  return { text, segs, excludedBlocks };
+  return { text, segs };
 }
 
 /** Maps a plain-text range to ProseMirror ranges (one per text segment). */

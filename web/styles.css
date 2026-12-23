@@ -390,28 +390,6 @@ kbd {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 25%, transparent);
 }
 
-.pg-badge {
-  border: 1px solid var(--border);
-  background: var(--bg);
-  border-radius: 6px;
-  padding: 3px 9px;
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-.pg-badge.v-human {
-  color: var(--green);
-}
-.pg-badge.v-mixed {
-  color: var(--amber);
-}
-.pg-badge.v-ai {
-  color: var(--red);
-}
-.pg-badge.stale {
-  border-style: dashed;
-  opacity: 0.75;
-}
-
 /* ---- Popovers, drawers, dialogs ----------------------------------------- */
 
 .popover {
@@ -442,56 +420,6 @@ kbd {
 }
 .pop-actions.right {
   justify-content: flex-end;
-}
-
-.pg-summary {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-  flex-wrap: wrap;
-}
-
-.verdict {
-  font-weight: 600;
-  font-size: 16px;
-}
-.verdict.v-human {
-  color: var(--green);
-}
-.verdict.v-mixed {
-  color: var(--amber);
-}
-.verdict.v-ai {
-  color: var(--red);
-}
-
-.sparkline .spark-line {
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-.sparkline .spark-base {
-  stroke: var(--border-strong);
-  stroke-width: 1;
-}
-
-.pg-exclude summary {
-  cursor: pointer;
-  color: var(--text-soft);
-}
-.pg-auto {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  font-size: 13px;
-  color: var(--text-soft);
-}
-
-.pg-exclude label {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 2px 0;
-  font-size: 13px;
 }
 
 .note {
@@ -1311,12 +1239,6 @@ kbd {
 .removed-quote del {
   text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
 }
-.pg {
-  border-radius: 2px;
-}
-.pg-excluded {
-  opacity: 0.38;
-}
 .flash {
   animation: flash 2.6s ease-out;
   border-radius: 4px;
@@ -1336,6 +1258,13 @@ kbd {
 }
 
 /* Bubble menu and slash menu */
+/* The editor's bubble menu sits in the doc column, before the comment margin
+   in the page, so without a layer of its own the margin's cards cover the part
+   of it that reaches past the text (2026-12-22: the Comment button was hidden
+   behind them). Same layer as the diff view's bubble. */
+.bubble-float {
+  z-index: 40;
+}
 .bubble {
   display: flex;
   align-items: center;
@@ -1523,6 +1452,34 @@ kbd {
   border-color: var(--green);
   background: var(--green);
   color: white;
+}
+/* The user's thumbs-up on a message of Claude's (their go-ahead): faint
+   until hovered, full once given. */
+.react-btn {
+  margin-top: 2px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  font-size: 12px;
+  line-height: 18px;
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.thread-card:hover .react-btn,
+.react-btn:focus-visible {
+  opacity: 0.8;
+}
+.react-btn:hover {
+  border-color: var(--border-strong);
+  opacity: 1;
+  filter: none;
+}
+.react-btn.on {
+  border-color: color-mix(in srgb, var(--accent, #3b82f6) 50%, transparent);
+  background: color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent);
+  opacity: 1;
+  filter: none;
 }
 /* Claude's done reaction, like a chat reaction under the messages. */
 .reaction {

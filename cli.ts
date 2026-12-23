@@ -7,12 +7,15 @@
 //   bun cli.ts start                          start the server in the background
 //   bun cli.ts status                         server, watchers, waiting comments
 //   bun cli.ts context                        file + selection open in the editor
+//   bun cli.ts event <id>                     the full text behind a one-line editor notice
 //   bun cli.ts comments [file] [--all]        list comment threads (open ones by default)
 //   bun cli.ts show <thread>                  one thread in full
 //   bun cli.ts working <thread>               show "Claude is working" on a thread
 //   bun cli.ts reply <thread> "<message>" [--resolve]
 //   bun cli.ts done <thread>                  react with a check mark: done, no reply needed
 //   bun cli.ts resolve <thread>
+//   bun cli.ts comment <file.md> "<quote>" "<message>"
+//                                             start a thread on a passage, quoted as it reads
 //   bun cli.ts watch [file]                   send comments on a file (or all files) to this session
 //   bun cli.ts unwatch [file]                 stop sending them here
 //   bun cli.ts watch-url [file]               WebSocket URL for the Monitor tool (the older way to watch)
@@ -184,6 +187,14 @@ async function main(argv: string[]): Promise<number> {
       for (const t of list) printThread(t);
       return 0;
     }
+    case "event": {
+      // Several notices can come in one message; each id is printed in turn.
+      if (!args.length) throw new Error("usage: event <id> [<id> ...]");
+      const texts = [];
+      for (const id of args) texts.push((await call<{ text: string }>(`/api/events/${id}`)).text);
+      console.log(texts.join("\n\n----------\n\n"));
+      return 0;
+    }
     case "show": {
       const r = await call<{ thread: Thread; display: string }>(`/api/threads/${args[0]}`);
       printThread({ ...r.thread, display: r.display }, true);
@@ -210,6 +221,19 @@ async function main(argv: string[]): Promise<number> {
       await call(`/api/threads/${args[0]}/state`, { body: { state: "resolved" } });
       console.log(`${args[0]} resolved`);
       return 0;
+    case "comment": {
+      const [file, quote, ...words] = args;
+      if (!file || !quote || !words.length)
+        throw new Error('usage: comment <file.md> "<quote>" "<message>"');
+      await ensureServer();
+      const r = await call<{ thread: Thread; display: string; editorOpen: boolean }>(
+        "/api/threads/claude",
+        { body: { path: absolute(file), quote, body: words.join(" ") } },
+      );
+      console.log(`Started ${r.thread.id} on ${r.display}: "${clip(r.thread.anchor.exact, 80)}"`);
+      if (!r.editorOpen) console.log("No editor tab is open, so the user sees it when they open the file.");
+      return 0;
+    }
     case "watch": {
       const file = args[0] ? absolute(args[0]) : null;
       await ensureServer();

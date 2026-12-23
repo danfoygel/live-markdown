@@ -179,6 +179,7 @@ export function ThreadCard(props: {
   onActivate: () => void;
   onReply: (body: string) => void;
   onResolve: (resolved: boolean) => void;
+  onReact?: (messageId: string, on: boolean) => void;
 }) {
   const t = props.thread;
   const resolved = t.state === "resolved";
@@ -220,6 +221,19 @@ export function ThreadCard(props: {
               )}
             </div>
             <div className="msg-body">{m.body}</div>
+            {/* A thumbs-up on Claude's message is the user's go-ahead for what it
+                proposed, sent to Claude like a reply. */}
+            {m.author === "claude" && props.onReact && (
+              <button
+                className={`react-btn${m.reaction === "up" ? " on" : ""}`}
+                title={m.reaction === "up" ? "Remove thumbs-up" : "Thumbs-up: go ahead"}
+                aria-label={m.reaction === "up" ? "Remove thumbs-up" : "Thumbs-up"}
+                aria-pressed={m.reaction === "up"}
+                onClick={() => props.onReact!(m.id, m.reaction !== "up")}
+              >
+                👍
+              </button>
+            )}
           </div>
         ))}
         {t.done && (

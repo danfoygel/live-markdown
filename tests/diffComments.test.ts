@@ -15,7 +15,7 @@ import { parseDocument, serializeDocument } from "../web/markdown/model";
 import { editorSchema } from "../web/markdown/schema";
 
 const schema = editorSchema();
-const pt = (text: string): PlainText => ({ text, segs: [], excludedBlocks: [] });
+const pt = (text: string): PlainText => ({ text, segs: [] });
 
 describe("point anchors", () => {
   const before = "We can launch new projects and grow the ones we run.";

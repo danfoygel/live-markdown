@@ -47,7 +47,14 @@ export type Anchor = {
   removedFrom?: string;
 };
 
-export type CommentMessage = { id: string; author: "you" | "claude"; body: string; ts: string };
+export type CommentMessage = {
+  id: string;
+  author: "you" | "claude";
+  body: string;
+  ts: string;
+  /** The user's thumbs-up on one of Claude's messages: their go-ahead for what it proposed */
+  reaction?: "up";
+};
 
 export type ThreadState = "waiting" | "delivered" | "working" | "replied" | "resolved";
 
@@ -63,48 +70,6 @@ export type Thread = {
   done?: boolean;
   createdAt: string;
   updatedAt: string;
-};
-
-export type PangramWindow = {
-  start: number;
-  end: number;
-  score: number;
-  label?: string;
-  confidence?: string;
-};
-
-export type PangramResult = {
-  hash: string;
-  verdict: string;
-  fractionAi: number;
-  fractionAiAssisted: number;
-  fractionHuman: number;
-  checkedAt: string;
-  windows: PangramWindow[] | null;
-  words: number;
-  /** The text that was scored (stored for the latest check only) */
-  text?: string;
-  /** Only the stretch around an edit was re-scored and spliced in */
-  partial?: boolean;
-  /** Words actually sent to Pangram (0 when a stored result was reused) */
-  billedWords?: number;
-};
-
-// Per-file record: the latest full-document check (with windows, for
-// highlighting) plus a short score history for the trend line, and the
-// sections excluded from scoring.
-export type PangramFile = {
-  latest: PangramResult | null;
-  history: {
-    hash: string;
-    verdict: string;
-    fractionAi: number;
-    checkedAt: string;
-    words: number;
-    partial?: boolean;
-    billedWords?: number;
-  }[];
-  excluded: string[];
 };
 
 export type SyncTarget = "notion" | "gdoc";
@@ -123,5 +88,4 @@ export type ServerEvent =
   | { type: "threads"; path: string; threads: Thread[] }
   // Which files a Claude session watches: `all` when one watches every file.
   | { type: "claude"; all: boolean; files: string[] }
-  | { type: "history"; path: string }
-  | { type: "pangram"; path: string; file: PangramFile };
+  | { type: "history"; path: string };

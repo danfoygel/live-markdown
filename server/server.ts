@@ -27,11 +27,13 @@ import {
   displayPath,
   urlPath,
 } from "./files";
+import { EditNotifier, formatEditsForClaude } from "./edits";
+import { diffSize, EventLog, notice, preview } from "./events";
 import { fileCommits, isDirty } from "./git";
 import * as history from "./history";
-import * as pangram from "./pangram";
 import { originGuard } from "./guard";
 import { socketIdentity, Watchers } from "./inbox";
+import { anchorForQuote } from "./quoteAnchor";
 import { DATA_DIR, EDITOR_DIR, PORT } from "./store";
 import * as sync from "./sync";
 import { versionText } from "./versions";
@@ -50,10 +52,10 @@ const claudes: ClaudeSocket[] = [];
 // Sessions that registered their inbox socket instead of holding a Monitor open.
 // An inbox message reaches the session labeled as another session's, so it
 // opens by saying where it's from.
-const watchers = new Watchers(
-  join(DATA_DIR, "watchers.json"),
-  `[Kairos editor at localhost:${PORT}] Relayed by the editor server to the session watching this file (the editor-watch skill says how to handle it).`,
-);
+const watchers = new Watchers(join(DATA_DIR, "watchers.json"), `[Kairos editor at localhost:${PORT}]`);
+// Inbox messages show as cards in the session's chat, so they carry one line
+// each, and the full text waits here for `cli.ts event` (events.ts).
+const events = new EventLog(join(DATA_DIR, "events.json"));
 
 // Whether a session watches this file, by either route.
 const watched = (path: string) =>
@@ -92,7 +94,17 @@ function broadcastClaude(): void {
 // that opened a doc has its context), the most recently attached first within
 // each. A session whose inbox has gone is dropped and the next one tried.
 // Returns whether anyone received it.
-async function sendToClaude(path: string, text: string): Promise<boolean> {
+//
+// With a `summary`, an inbox gets only that and the command for the full text,
+// stored as one event however many sessions are tried. A Monitor still gets
+// the full text: its events show in a tool's output, not as chat cards.
+async function sendToClaude(path: string, text: string, summary?: string): Promise<boolean> {
+  let short: string | undefined;
+  const inboxText = () => {
+    if (!summary) return text;
+    short ??= notice(summary, events.add(path, text).id, CLI);
+    return short;
+  };
   const targets = [
     ...claudes
       .filter((c) => !c.data.file || c.data.file === path)
@@ -105,7 +117,7 @@ async function sendToClaude(path: string, text: string): Promise<boolean> {
       exact: w.file === path,
       since: w.since,
       send: async () => {
-        if (await watchers.send(w, text)) return true;
+        if (await watchers.send(w, inboxText())) return true;
         if (watchers.remove(w.socket)) broadcastClaude();
         return false;
       },
@@ -121,9 +133,15 @@ async function sendToClaude(path: string, text: string): Promise<boolean> {
 // unless a reply has put it there, and been sent, since.
 async function deliver(t: Thread): Promise<boolean> {
   const messages = t.messages.length;
-  const text = comments.formatForClaude(t, displayPath(t.path), CLI);
+  const display = displayPath(t.path);
+  const text = comments.formatForClaude(t, display, CLI);
+  const last = t.messages[t.messages.length - 1];
+  const summary =
+    t.messages.length === 1
+      ? `New comment on ${display} (${t.id}): ${preview(last.body)}`
+      : `New reply on ${display} (${t.id}): ${preview(last.body)}`;
   comments.setState(t.id, "delivered");
-  const ok = await sendToClaude(t.path, text);
+  const ok = await sendToClaude(t.path, text, summary);
   if (!ok) {
     const now = comments.getThread(t.id);
     if (now?.state === "delivered" && now.messages.length === messages)
@@ -150,14 +168,36 @@ function deliverDropped(path: string, dropped: string[]): Promise<boolean> {
       `If it was yours, re-read the file and reapply it on top of their text. The dropped version of each block:`,
       ...dropped.map((t, k) => `--- dropped block ${k + 1} ---\n${t}\n--- end ---`),
     ].join("\n"),
+    `Part of an edit to ${displayPath(path)} was lost (${n} ${blocks} kept as the user typed them)`,
   );
 }
+
+// The user's direct edits go to the watching session once they pause typing
+// (see edits.ts). The editor asks for them to go as soon as the cursor
+// leaves the paragraphs they edited (/api/edits/flush); the quiet timer is a
+// fallback for staying put. EDITOR_EDIT_QUIET_MS=0 turns this off.
+const envMs = (name: string, fallback: number) => {
+  const v = Number(process.env[name]);
+  return process.env[name] !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
+};
+const edits = new EditNotifier({
+  quietMs: envMs("EDITOR_EDIT_QUIET_MS", 120_000),
+  maxWaitMs: envMs("EDITOR_EDIT_MAX_WAIT_MS", 300_000),
+  isWatched: (path) => watched(path),
+  send: (path, parts) =>
+    sendToClaude(
+      path,
+      formatEditsForClaude(parts, displayPath(path), path, CLI),
+      `The user edited ${displayPath(path)} directly (${diffSize(parts)})`,
+    ),
+});
 
 function pendingThreads(file: string | null): Thread[] {
   return comments.allThreads().filter((t) => t.state === "waiting" && (!file || t.path === file));
 }
 
 setExternalChangeHandler((path, text, hash) => {
+  edits.otherChanged(path, text);
   const author: Author = watched(path) ? "claude" : "external";
   const snap = history.addSnapshot(
     path,
@@ -184,6 +224,7 @@ function pathParam(url: URL): string | null {
 function openFile(path: string) {
   const info = readInfo(path);
   watch(path, info.hash);
+  edits.seen(path, info.text);
   touchRecent(path);
   const last = history.latestSnapshot(path);
   if (!last || last.hash !== info.hash) {
@@ -281,8 +322,18 @@ async function api(req: Request, url: URL): Promise<Response> {
     const r = writeIfUnchanged(path, b.text, b.baseHash);
     if ("conflict" in r) return json({ conflict: r.conflict }, 409);
     const snap = history.addSnapshot(path, b.text, r.hash, "you", b.label);
+    edits.userSaved(path, b.text);
     broadcast({ type: "history", path });
     return json({ hash: r.hash, snapshot: snap.id });
+  }
+
+  // The user moved on from the paragraphs they edited (or left the editor):
+  // their pending edits go to Claude now rather than at the fallback timer.
+  if (p === "/api/edits/flush" && method === "POST") {
+    const b = await body<{ path: string }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path) return bad("not a markdown path");
+    return json({ sent: await edits.flush(path) });
   }
 
   if (p === "/api/merge/dropped" && method === "POST") {
@@ -301,7 +352,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     const path = resolvePath(b.path);
     if (!path) return bad("not a markdown path");
     const text = comments.formatAskForClaude(path, displayPath(path));
-    return json({ delivered: await sendToClaude(path, text) });
+    const summary = `The user asked how ${displayPath(path)} is looking overall`;
+    return json({ delivered: await sendToClaude(path, text, summary) });
   }
 
   if (p === "/api/open" && method === "POST") {
@@ -367,7 +419,37 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ thread: comments.getThread(t.id) });
   }
 
-  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done))?$/);
+  // The full text behind a one-line inbox notice (cli.ts `event`).
+  const eventMatch = p.match(/^\/api\/events\/(ev_\w+)$/);
+  if (eventMatch && method === "GET") {
+    const ev = events.get(eventMatch[1]);
+    return ev ? json(ev) : bad(`no event ${eventMatch[1]} (only the latest 200 are kept)`, 404);
+  }
+
+  // Claude starts a thread (cli.ts `comment`), anchored to a quote from the
+  // file. Nothing is delivered: it waits on the user, and their reply reaches
+  // Claude like any reply. Not for browsers, like /api/claude/watch.
+  if (p === "/api/threads/claude" && method === "POST") {
+    if (req.headers.get("origin")) return bad("not for browsers", 403);
+    const b = await body<{ path: string; quote: string; body: string }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path) return bad("not a markdown path");
+    if (!existsSync(path)) return bad(`no such file: ${path}`, 404);
+    if (!String(b.body ?? "").trim()) return bad("comment body required");
+    const r = anchorForQuote(readInfo(path).text, String(b.quote ?? ""));
+    if ("error" in r) return bad(r.error);
+    const t = comments.createThread(
+      path,
+      r.anchor,
+      String(b.body).trim(),
+      history.latestSnapshot(path)?.id,
+      "claude",
+    );
+    broadcastThreads(path);
+    return json({ thread: t, display: displayPath(path), editorOpen: editors.size > 0 });
+  }
+
+  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done|react))?$/);
   if (threadMatch) {
     const [, id, action] = threadMatch;
     const existing = comments.getThread(id);
@@ -389,6 +471,25 @@ async function api(req: Request, url: URL): Promise<Response> {
       )!;
       if (author === "you") await deliver(t);
       if (b.resolve) comments.setState(id, "resolved");
+      broadcastThreads(existing.path);
+      return json({ thread: comments.getThread(id) });
+    }
+    // The user's thumbs-up on a message of Claude's: their go-ahead for what
+    // it proposed, so it goes to Claude like a reply. Only from the editor
+    // page (browsers always send Origin): the CLI can't give one to itself.
+    if (action === "react" && method === "POST") {
+      if (!req.headers.get("origin")) return bad("only the editor page can react", 403);
+      const b = await body<{ messageId: string; on: boolean }>(req);
+      const r = comments.react(id, String(b.messageId ?? ""), b.on === true);
+      if (!r) return bad(`no message ${b.messageId} in ${id}`, 404);
+      if (b.on && r.message.author === "claude") {
+        const display = displayPath(existing.path);
+        await sendToClaude(
+          existing.path,
+          comments.formatReactionForClaude(r.thread, r.message, display, CLI),
+          `Thumbs-up from the user on your message in ${display} (${id}): ${preview(r.message.body, 60)}`,
+        );
+      }
       broadcastThreads(existing.path);
       return json({ thread: comments.getThread(id) });
     }
@@ -454,40 +555,6 @@ async function api(req: Request, url: URL): Promise<Response> {
       return json({ ok: true });
     }
     return json({ context });
-  }
-
-  if (p === "/api/pangram" && method === "GET") {
-    const path = pathParam(url);
-    if (!path) return bad("not a markdown path");
-    return json(pangram.pangramFor(path));
-  }
-
-  if (p === "/api/pangram" && method === "POST") {
-    const b = await body<{
-      path: string;
-      text: string;
-      scope: "doc" | "selection";
-      auto?: boolean;
-    }>(req);
-    const path = resolvePath(b.path);
-    if (!path) return bad("not a markdown path");
-    if (b.scope === "doc") {
-      const r = await pangram.check(path, b.text, b.auto === true);
-      if ("error" in r) return bad(r.error, 502);
-      // Other tabs on the file get the result too, so they don't re-check.
-      if ("file" in r && !r.reused) broadcast({ type: "pangram", path, file: r.file });
-      return json(r);
-    }
-    const r = await pangram.checkSelection(b.text);
-    if ("error" in r) return bad(r.error, 502);
-    return json({ result: r });
-  }
-
-  if (p === "/api/pangram/excluded" && method === "POST") {
-    const b = await body<{ path: string; excluded: string[] }>(req);
-    const path = resolvePath(b.path);
-    if (!path) return bad("not a markdown path");
-    return json(pangram.setExcluded(path, b.excluded));
   }
 
   if (p === "/api/sync" && method === "GET") {

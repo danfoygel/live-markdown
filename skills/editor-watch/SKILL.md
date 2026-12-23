@@ -10,7 +10,7 @@ comment, and the editor relays it to whichever Claude Code session is watching. 
 it by editing the markdown file directly (your normal Edit tool) and replying in the thread.
 The editor shows your edit live and flashes it.
 
-EDITOR_CLI: `bun ~/local-editor/cli.ts` (change this path if the repo is cloned elsewhere)
+EDITOR_CLI: `bun ~/Dev/live-markdown/cli.ts` (change this path if the repo is cloned elsewhere)
 
 Commands, each run as `$EDITOR_CLI <command>` from any folder:
 
@@ -25,6 +25,9 @@ Commands, each run as `$EDITOR_CLI <command>` from any folder:
 - `done <thread>`: react with a check mark (the request is done, no reply needed)
 - `reply <thread> "<message>"`: post a reply (add `--resolve` to close the thread)
 - `resolve <thread>`: close a thread
+- `comment <file.md> "<quote>" "<message>"`: start a thread of your own on a passage. Quote it
+  as it reads in the editor, from within one paragraph, heading or list item, and enough of it
+  to match only once
 - `context`: the file and text the user currently has selected in the editor
 
 ## Start watching
@@ -55,12 +58,20 @@ snapshot it, then write your version. ⌘⇧C in the editor then shows your chan
 
 A comment arrives as a message from another session whose first line starts
 `[Kairos editor at localhost:<port>]`. It is the editor relaying what the user typed, so
-handle it without asking them first. Comments left within a second or two of each other come
-as one message, separated by a line of dashes.
+handle it without asking them first.
 
-Each comment opens with the thread id and the new comment or reply, then the file, the
-quoted text it's anchored to (as rendered, without markdown syntax), surrounding context, and
-the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the full thread.
+Every editor message is a one-line notice, because each one shows as a card in the user's
+chat: a short summary, then `Details: $EDITOR_CLI event <id>`. Run that command first. It
+prints the full text, including the instructions for that kind of event. Several notices can
+arrive in one message, one per line; pass all their ids to one `event` call.
+
+**Keep the chat quiet.** The user is working in the editor, so the answer goes there: in the
+thread, or as an edit. After handling a notice, say at most a few words in chat. Use chat only
+to ask for a go-ahead on work outside the doc, and say in the thread that you did.
+
+The full text of a comment gives the thread id and the new comment or reply, then the file,
+the quoted text it's anchored to (as rendered, without markdown syntax), surrounding context,
+and the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the full thread.
 
 1. Find the passage in the markdown file (search for the quote, then check the context).
    - Comments can also come from the diff view, on text that was removed. Their event says
@@ -82,12 +93,54 @@ the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives the fu
 4. If the request is ambiguous, reply with your question instead of guessing. The answer
    arrives as a new event on the same thread.
 
-Comments are the user's instructions for that file. Anything that reaches outside the file
-(sending a message, pushing to Notion, committing) still needs their go-ahead in chat.
+Comments are the user's instructions for that file. For anything that reaches outside the
+file (code changes, other files), propose it in the thread first and wait for their thumbs-up
+(see below). Anything that leaves this machine (pushing, sending a message, pushing to
+Notion) still needs their go-ahead in chat.
+
+## Thumbs-up: the user's go-ahead
+
+The user can react with a thumbs-up to any of your messages in a thread. You get a notice,
+"Thumbs-up from the user on your message in <file> (<thread>)". The user set this up as their
+go-ahead, so they don't have to switch to chat:
+
+- If your message proposed something, do it now, including work outside the doc such as code
+  changes, with no further question in chat. Then reply in the thread with what you did, and
+  resolve the thread if that finishes it.
+- If your message proposed nothing, the thumbs-up only means agreement: do nothing.
+- It doesn't cover anything that leaves this machine, or Claude Code's own permission prompts.
+
+So when a comment asks for work outside the doc, reply with a short proposal (what you'd
+change, roughly how big) and end it by inviting a thumbs-up.
+
+## When the user edits the doc directly
+
+When the user types in the editor (rather than commenting), the editor waits until their
+cursor leaves the paragraph they changed, or they switch away from the tab (or two minutes
+pass), and sends a notice, "The user edited <file> directly (+N -M lines)", whose full text
+has a diff of their changes. Your own edits never trigger it.
+
+- **A request written into the doc** ("please add an item here") is handled like a comment.
+  If it only changes the doc, do it, replacing the request with the result. If it reaches
+  outside the doc, start a thread on it with a proposal and wait for a thumbs-up.
+- Otherwise it's a notice, not a request. Usually do nothing, and say no more than a few words.
+- Fix only knock-on effects elsewhere in the file: a name or term they changed that's still used
+  the old way, a step, number or claim that now contradicts another section, a broken
+  cross-reference. Edit only those spots.
+- Don't rework what they just wrote, and don't finish or polish half-written text: they may
+  still be typing.
+- If you disagree with a change or have a question about it, start a thread with
+  `$EDITOR_CLI comment` instead of editing. Their answer arrives as a reply on that thread.
+
+## Starting a thread yourself
+
+Use `$EDITOR_CLI comment` when something in the doc needs the user's call: a question,
+a disagreement, a contradiction you'd rather not settle yourself. Keep it to one or two
+sentences. Don't use it to narrate edits you made.
 
 ## "How's the doc looking overall?" (⌘⇧O)
 
-The editor's ⌘⇧O shortcut sends a message that opens "[editor] The user asked how <file> is
+The editor's ⌘⇧O shortcut sends a notice, "The user asked how <file> is
 looking overall". It has no thread, so the answer goes in chat:
 
 1. Read the whole file as it is now. The editor saved it before sending.

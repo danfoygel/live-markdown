@@ -1,0 +1,51 @@
+// Anchors for comments Claude starts from the CLI. The editor anchors comments
+// to the document's rendered text (no markdown syntax), so this builds that
+// same text from the markdown file with the editor's own parser and schema,
+// and anchors the quote in it the way a selection in the editor would be.
+
+import { makeAnchor } from "../web/editor/anchor";
+import { plainText } from "../web/editor/plaintext";
+import { parseDocument } from "../web/markdown/model";
+import { editorSchema } from "../web/markdown/schema";
+import type { Anchor } from "../shared/types";
+
+let schema: ReturnType<typeof editorSchema> | null = null;
+
+/** The document's text as the editor renders it. */
+export function renderedText(markdown: string): string {
+  schema ??= editorSchema();
+  return plainText(parseDocument(markdown, schema).doc).text;
+}
+
+function occurrences(text: string, needle: string): number[] {
+  const out: number[] = [];
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) out.push(i);
+  return out;
+}
+
+/**
+ * The anchor for `quote` in the document. The quote may be rendered text or
+ * the markdown source of it (`**bold**` finds "bold"). It must appear exactly
+ * once, so a comment can't land on the wrong one of two matches.
+ */
+export function anchorForQuote(markdown: string, quote: string): { anchor: Anchor } | { error: string } {
+  const q = quote.trim();
+  if (!q) return { error: "the quote is empty" };
+  const text = renderedText(markdown);
+  const tried = new Set<string>();
+  for (const candidate of [q, renderedText(q).trim()]) {
+    if (!candidate || tried.has(candidate)) continue;
+    tried.add(candidate);
+    const at = occurrences(text, candidate);
+    if (at.length === 1)
+      return { anchor: makeAnchor({ text, segs: [] }, at[0], at[0] + candidate.length) };
+    if (at.length > 1)
+      return {
+        error: `the quote appears ${at.length} times in the document; quote more of the passage so it matches once`,
+      };
+  }
+  return {
+    error:
+      "the quote isn't in the document. Quote a passage exactly as it reads, from within one paragraph, heading or list item",
+  };
+}

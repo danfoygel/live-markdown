@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type {
   Commit,
   FileInfo,
-  PangramResult,
   Snapshot,
   SyncLink,
   SyncTarget,
@@ -17,11 +16,8 @@ import { WordCount } from "./components/WordCount";
 import {
   ClaudePill,
   HistoryPanel,
-  PangramPanel,
   SyncDialog,
   SyncPanel,
-  verdictClass,
-  type PangramFile,
   type SyncPreview,
 } from "./components/Panels";
 import { ago } from "./components/Threads";
@@ -33,16 +29,9 @@ import {
   type ExternalChange,
   type SaveState,
 } from "./editor/EditorView";
-import {
-  docSections,
-  headingSections,
-  plainText,
-  sectionAround,
-  sectionPlainRange,
-} from "./editor/plaintext";
+import { docSections, sectionAround, sectionPlainRange } from "./editor/plaintext";
 import { api, onConnection, onServerEvent } from "./lib/api";
 import { commitLabel, commitTitles } from "./lib/commits";
-import { wordsChanged } from "./lib/words";
 import {
   fileRef,
   findSection,
@@ -98,20 +87,6 @@ function fileEntries(list: FileEntry[], skip: string | null, pick: (f: FileEntry
   return out;
 }
 
-const stored = <T,>(key: string, fallback: T): T => {
-  try {
-    const v = localStorage.getItem(key);
-    return v === null ? fallback : (JSON.parse(v) as T);
-  } catch {
-    return fallback;
-  }
-};
-const store = (key: string, value: unknown) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {}
-};
-
 // The URL carries the file, the view and the diff baseline, so reloading
 // keeps your place and Back returns to the previous view.
 const VIEW_OF: Record<Mode, string> = {
@@ -159,14 +134,6 @@ function urlFor(s: UrlState): string {
 
 let toastId = 0;
 
-// Pangram auto re-check: wait for the text to settle, then re-check if at
-// least this many words changed since the last check, at most once per
-// AUTO_MIN_INTERVAL_MS (the server enforces the same floor), and only in a
-// tab that's visible.
-const AUTO_DELAY_MS = 6000;
-const AUTO_WORDS = 8;
-const AUTO_MIN_INTERVAL_MS = 30_000;
-
 export function App() {
   const initialUrl = useMemo(readUrl, []);
   const [path, setPath] = useState<string | null>(initialUrl.path);
@@ -178,12 +145,8 @@ export function App() {
   const [watch, setWatch] = useState<{ all: boolean; files: string[] }>({ all: false, files: [] });
   const [online, setOnline] = useState(true);
   const [showResolved, setShowResolved] = useState(false);
-  const [pangram, setPangram] = useState<PangramFile | null>(null);
-  const [pangramStale, setPangramStale] = useState(false);
-  const [pangramBusy, setPangramBusy] = useState(false);
-  const [highlights, setHighlights] = useState<boolean>(stored("editor.highlights", false));
   const [sidebar, setSidebar] = useState(false);
-  const [panel, setPanel] = useState<null | "pangram" | "sync" | "history">(null);
+  const [panel, setPanel] = useState<null | "sync" | "history">(null);
   const [palette, setPalette] = useState<null | "commands" | "files" | Picker>(null);
   const [files, setFiles] = useState<{ recent: FileEntry[]; repo: FileEntry[] }>({
     recent: [],
@@ -301,14 +264,12 @@ export function App() {
         setCurrentText(info.text);
         setRawText(info.text);
         document.title = `${info.display.split("/").pop()} · Kairos editor`;
-        const [t, pg, l] = await Promise.all([
+        const [t, l] = await Promise.all([
           api<{ threads: Thread[] }>(`/api/threads?path=${encodeURIComponent(info.path)}`),
-          api<PangramFile>(`/api/pangram?path=${encodeURIComponent(info.path)}`),
           api<{ links: SyncLink[] }>(`/api/sync?path=${encodeURIComponent(info.path)}`),
         ]);
         if (cancelled) return;
         setThreads(t.threads);
-        setPangram(pg);
         setLinks(l.links);
         void refreshHistory(info.path);
       } catch (e) {
@@ -372,7 +333,6 @@ export function App() {
         if (ev.type === "history" && ev.path === file?.path) void refreshHistory(ev.path);
         if (ev.type === "file" && ev.path === file?.path) setCurrentText(ev.text);
         if (ev.type === "file" && ev.path === baselineSource.current) setBaseTick((t) => t + 1);
-        if (ev.type === "pangram" && ev.path === file?.path) setPangram(ev.file);
       }),
     [file?.path, refreshHistory, toast],
   );
@@ -583,107 +543,6 @@ export function App() {
     [beforeSnapshot, fail, file, showDiff, toast],
   );
 
-  // ---- Pangram -------------------------------------------------------------
-  const excluded = pangram?.excluded ?? [];
-  const pangramBusyRef = useRef(false);
-  const runPangram = useCallback(
-    async (opts: { auto?: boolean } = {}) => {
-      const h = handle.current;
-      if (!h?.editor || !file || pangramBusyRef.current) return;
-      pangramBusyRef.current = true;
-      setPangramBusy(true);
-      try {
-        const text = h.pangramText(excluded);
-        const r = await api<
-          { result: PangramResult; file: PangramFile } | { throttled: true; retryInMs: number }
-        >("/api/pangram", {
-          path: file.path,
-          text,
-          scope: "doc",
-          auto: opts.auto === true,
-        });
-        if ("throttled" in r) {
-          // Another check ran moments ago (maybe from another tab): try again
-          // once the interval is up.
-          setTimeout(() => setDocTick((t) => t + 1), r.retryInMs + 250);
-          return;
-        }
-        setPangram(r.file);
-        if (!opts.auto) {
-          setHighlights(true);
-          store("editor.highlights", true);
-          toast(
-            { text: `Pangram: ${r.result.verdict}, ${Math.round(r.result.fractionAi * 100)}% AI` },
-            5000,
-          );
-        }
-      } catch (e) {
-        if (!opts.auto) fail(e);
-      } finally {
-        pangramBusyRef.current = false;
-        setPangramBusy(false);
-      }
-    },
-    [excluded, fail, file, toast],
-  );
-
-  // Re-check automatically once the text settles after a substantive change
-  // (at least AUTO_WORDS words different from the last check). Only for files
-  // that have been checked before, so opening a file never spends a check.
-  const [pangramAuto, setPangramAuto] = useState<boolean>(stored("editor.pangramAuto", true));
-  const [docTick, setDocTick] = useState(0);
-  useEffect(() => {
-    if (!pangramAuto || !pangram?.latest || mode !== "edit") return;
-    if (document.visibilityState !== "visible") return;
-    const since = Date.now() - Date.parse(pangram.latest.checkedAt);
-    const delay = Math.max(AUTO_DELAY_MS, AUTO_MIN_INTERVAL_MS - since);
-    const t = setTimeout(async () => {
-      const ed = handle.current?.editor;
-      const latest = pangram.latest;
-      if (!ed || !latest || pangramBusyRef.current) return;
-      if (document.visibilityState !== "visible") return;
-      const text = plainText(ed.state.doc, new Set(excluded.map((e) => e.toLowerCase()))).text;
-      if (latest.text !== undefined) {
-        if (wordsChanged(latest.text, text) < AUTO_WORDS) return;
-      } else if (!pangramStale) {
-        return; // checked before the text was stored: re-check only if stale
-      }
-      void runPangram({ auto: true });
-    }, delay);
-    return () => clearTimeout(t);
-  }, [docTick, pangramAuto, pangram?.latest, mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A tab that comes back into view catches up on changes made while hidden.
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === "visible") setDocTick((t) => t + 1);
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, []);
-
-  const checkSelection = useCallback(
-    async (text: string) => {
-      if (!file || !text.trim()) return;
-      toast({ text: "Checking the selection with Pangram..." }, 3000);
-      try {
-        const r = await api<{ result: PangramResult }>("/api/pangram", {
-          path: file.path,
-          text,
-          scope: "selection",
-        });
-        toast(
-          {
-            text: `Selection (${r.result.words} words): ${r.result.verdict}, ${Math.round(r.result.fractionAi * 100)}% AI${r.result.words < 60 ? ". Short text gives a weak signal." : ""}`,
-          },
-          12000,
-        );
-      } catch (e) {
-        fail(e);
-      }
-    },
-    [fail, file, toast],
-  );
-
   // ---- Sync ----------------------------------------------------------------
   const linkTarget = async (target: SyncTarget, url: string) => {
     if (!file) return;
@@ -791,7 +650,6 @@ export function App() {
 
   // ---- Outline -------------------------------------------------------------
   const onDocChange = useCallback((ed: Editor) => {
-    setDocTick((t) => t + 1);
     setLiveEditor(ed);
     const out: { text: string; level: number; pos: number }[] = [];
     ed.state.doc.forEach((n, pos) => {
@@ -801,10 +659,10 @@ export function App() {
     setOutline((prev) => (JSON.stringify(prev) === JSON.stringify(out) ? prev : out));
   }, []);
 
-  // Popovers (Pangram, Sync) close on a click anywhere outside them. The
-  // history drawer is a side panel and stays until closed.
+  // The Sync popover closes on a click anywhere outside it. The history
+  // drawer is a side panel and stays until closed.
   useEffect(() => {
-    if (panel !== "pangram" && panel !== "sync") return;
+    if (panel !== "sync") return;
     const onDown = (e: MouseEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest(".pop-anchor.open")) setPanel(null);
     };
@@ -939,9 +797,6 @@ export function App() {
       } else if (mod && e.key.toLowerCase() === "g" && find) {
         e.preventDefault();
         stepFind(e.shiftKey ? -1 : 1);
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        void runPangram();
       } else if (mod && e.key.toLowerCase() === "p" && !e.shiftKey) {
         e.preventDefault();
         setPalette("files");
@@ -1130,17 +985,6 @@ export function App() {
       { id: "raw", label: "Edit raw markdown", hint: "⌘/", run: () => void enterRaw() },
       { id: "history", label: "Show history", run: () => setPanel("history") },
       {
-        id: "pg",
-        label: "Pangram: check document",
-        hint: "⌘⇧P",
-        run: () => void runPangram(),
-      },
-      {
-        id: "pgh",
-        label: highlights ? "Pangram: hide highlights" : "Pangram: show highlights",
-        run: () => setHighlights((h) => (store("editor.highlights", !h), !h)),
-      },
-      {
         id: "comment",
         label: "Comment on selection",
         hint: "⌘⇧M",
@@ -1220,7 +1064,7 @@ export function App() {
       }
     }
     return items;
-  }, [highlights, history, links, mode, runPangram, showDiff, showResolved, file, baseline]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [history, links, mode, showDiff, showResolved, file, baseline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fileItems: PaletteItem[] = useMemo(
     () => fileEntries([...files.recent, ...files.repo], null, (f) => openPath(f.path)),
@@ -1238,12 +1082,6 @@ export function App() {
         : null,
     [diffSides, inDiff],
   );
-  const headings = useMemo(
-    () => (handle.current?.editor ? headingSections(handle.current.editor.state.doc) : []),
-    [outline],
-  ); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const latest = pangram?.latest;
   // The top bar only speaks up when saving is broken. Saved / Saving / Unsaved took space
   // for no information (Jesse, 2026-10-10).
   const saveProblem = !online
@@ -1335,47 +1173,6 @@ export function App() {
                   {openThreads} comment{openThreads === 1 ? "" : "s"}
                 </span>
               )}
-              <div className={`pop-anchor${panel === "pangram" ? " open" : ""}`}>
-                <button
-                  className={`pg-badge ${verdictClass(latest?.verdict)}${pangramStale ? " stale" : ""}`}
-                  title={
-                    latest?.partial
-                      ? "Approximate: only the edited part was re-scored. ⌘⇧P for a full check."
-                      : undefined
-                  }
-                  onClick={() => setPanel(panel === "pangram" ? null : "pangram")}
-                >
-                  {pangramBusy
-                    ? "Checking..."
-                    : latest
-                      ? `${latest.verdict} ${latest.partial ? "~" : ""}${Math.round(latest.fractionAi * 100)}%`
-                      : "Pangram"}
-                </button>
-                {panel === "pangram" && (
-                  <PangramPanel
-                    data={pangram}
-                    stale={pangramStale}
-                    busy={pangramBusy}
-                    highlights={highlights}
-                    headings={headings}
-                    onCheck={() => void runPangram()}
-                    auto={pangramAuto}
-                    onToggleAuto={() =>
-                      setPangramAuto((a) => (store("editor.pangramAuto", !a), !a))
-                    }
-                    onToggleHighlights={() =>
-                      setHighlights((h) => (store("editor.highlights", !h), !h))
-                    }
-                    onExclude={async (ex) => {
-                      const r = await api<PangramFile>("/api/pangram/excluded", {
-                        path: file.path,
-                        excluded: ex,
-                      });
-                      setPangram(r);
-                    }}
-                  />
-                )}
-              </div>
               <div className="segmented">
                 <button className={mode === "edit" ? "on" : ""} onClick={() => setMode("edit")}>
                   Edit
@@ -1579,15 +1376,10 @@ export function App() {
                     threads={threads}
                     showResolved={showResolved}
                     listening={listening}
-                    pangram={latest ?? null}
-                    highlights={highlights}
-                    excluded={excluded}
                     onSaveState={(s, detail) => setSaveState({ s, detail })}
                     onSaved={(text) => setCurrentText(text)}
                     onExternal={onExternal}
                     onDocChange={onDocChange}
-                    onPangramStale={setPangramStale}
-                    onCheckSelection={(t) => void checkSelection(t)}
                     onThreadsChanged={() => void refreshThreads()}
                     onError={(text) => toast({ text, kind: "error" }, 12000)}
                     find={mode === "edit" ? find : null}
