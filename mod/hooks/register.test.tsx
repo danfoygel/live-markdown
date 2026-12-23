@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { line, parseNotices } from './register'
+import { asksUser, line, parseNotices } from './register'
 
 const CLI = 'bun ~/Dev/live-markdown/cli.ts'
 const COMMENT = `[Live Markdown at localhost:3070] New comment on docs/plan.md (t_1): "tighten this". Details: \`${CLI} event ev_a1\``
@@ -14,6 +14,14 @@ test('notices are read one per line, with kind, file and event id', () => {
   expect(parseNotices(COMMENT)).toEqual([{ kind: 'comments', file: 'docs/plan.md', id: 'ev_a1' }])
   expect(parseNotices(TWO).map((n) => n.kind)).toEqual(['replies', 'userEdits'])
   expect(parseNotices('please tighten this')).toEqual([])
+})
+
+test('a reply that asks the user something is told apart from one that does not', () => {
+  expect(asksUser('Should I update the tests as well?')).toBe(true)
+  expect(asksUser("Want me to apply this to the other docs too? Let me know.")).toBe(true)
+  expect(asksUser('Done (see **why?**).')).toBe(true)
+  expect(asksUser('Done.')).toBe(false)
+  expect(asksUser('Linked https://example.com/a?b=1 in the doc.')).toBe(false)
 })
 
 test('a run line counts both sides', () => {

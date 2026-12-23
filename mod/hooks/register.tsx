@@ -100,6 +100,13 @@ export function textKey(text: string): string {
   return `text:${t.length}:${h >>> 0}`
 }
 
+// Whether a reply asks the user something: a question mark that ends a
+// sentence anywhere in it, also with a sentence after it ("Want me to update
+// the tests too? Let me know."). A URL's "?query" is not one.
+export function asksUser(text: string): boolean {
+  return /\?["'’”)\]*_`.,;:!]*(\s|$)/.test(text)
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function line(run: Run, isActive: boolean): string {
@@ -320,7 +327,7 @@ export const register: Register = (on) => {
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     // A question is for the user to answer in chat: never fold it away.
-    if (e.props.text.trim().endsWith('?')) return next(e)
+    if (asksUser(e.props.text)) return next(e)
     const list = await read($, hidden)
     const isHidden = list.includes(e.requestId) || list.includes(textKey(e.props.text))
     if (!isHidden) return next(e)
