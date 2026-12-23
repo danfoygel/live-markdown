@@ -1,0 +1,24 @@
+# bugflow's review (github.com/danfoygel/bugflow, .github/workflows/review.yml): Claude reviews each of the owner's
+# PRs, sets the "Claude review" status and rates each one's risk (bugflow's runner merges a low-risk one from the bug
+# fixer whose review looks good, once its checks pass). Goes in the code repo as .github/workflows/claude-review.yml,
+# beside .github/bugflow.json and .github/bugflow.md.
+#
+# Secret in this repository: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`).
+
+name: Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+jobs:
+  bugflow:
+    uses: danfoygel/bugflow/.github/workflows/review.yml@v1
+    secrets: inherit
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
