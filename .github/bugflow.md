@@ -1,4 +1,4 @@
-# Local editor's notes for bugflow
+# Live Markdown's notes for bugflow
 
 bugflow (github.com/danfoygel/bugflow) triages bug reports, fixes approved ones and reviews PRs. Each `##` section
 below goes into one of its prompts, read from main; `.github/bugflow.json` has the values. README.md and PLAN.md stay
@@ -6,7 +6,7 @@ the source for how the editor works: these notes only say what each step should 
 
 ## About
 
-A local, Notion-style markdown editor for writing with Claude (Bun server in `server/`, React + TipTap page in `web/`,
+Live Markdown is a local, Notion-style markdown editor for writing with Claude (Bun server in `server/`, React + TipTap page in `web/`,
 shared types in `shared/`, the `cli.ts` a Claude session drives, and the `editor-watch` skill in `skills/`). The file on
 disk is the source of truth. It's Dan's fork of jesenator/local-editor, used by Dan. Reports are issues in this repo
 that Dan labels `bug`; Dan writes and merges the PRs.
