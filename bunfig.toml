@@ -3,3 +3,7 @@
 # days (259200 seconds).
 [install]
 minimumReleaseAge = 259200
+
+[test]
+# The mod in mod/ has its own tests, run by `claude plugin test mod`.
+root = "tests"

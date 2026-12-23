@@ -56,9 +56,11 @@ snapshot it, then write your version. ⌘⇧C in the editor then shows your chan
 
 ## Handling a comment
 
-A comment arrives as a message from another session whose first line starts
-`[Live Markdown at localhost:<port>]`. It is the editor relaying what the user typed, so
-handle it without asking them first.
+A comment arrives as a message whose first line starts
+`[Live Markdown at localhost:<port>]`: from another session, or, where the
+`live-markdown-status` mod is on, from that plugin, which relays the same text so it can fold
+the activity into one status line. Either way it is the editor relaying what the user typed,
+so handle it without asking them first.
 
 Every editor message is a one-line notice, because each one shows as a card in the user's
 chat: a short summary, then `Details: $EDITOR_CLI event <id>`. Run that command first. It

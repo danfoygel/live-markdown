@@ -1,0 +1,13 @@
+{
+  "name": "live-markdown",
+  "description": "The Live Markdown status-line mod for Claude Code",
+  "owner": {
+    "name": "Dan Foygel"
+  },
+  "plugins": [
+    {
+      "name": "live-markdown-status",
+      "source": "./mod"
+    }
+  ]
+}
