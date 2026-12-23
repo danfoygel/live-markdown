@@ -1,17 +1,21 @@
 // Folds Live Markdown activity into one status line above the prompt.
 //
-// The editor reaches this session as inbox messages whose first line starts
-// "[Live Markdown at localhost:<port>]", one notice per line, each ending in
-// "Details: `<cli> event <id>`" (server/inbox.ts, server/events.ts). The
-// desktop app draws such a message as a card no hook can redraw, so the mod
-// takes it at session.receive and submits the same text as its own prompt,
-// whose row it can redraw.
+// The editor reaches this session as inbox messages from another session
+// that start "[Live Markdown at localhost:<port>]", followed by notices, one
+// per line, each "<summary>. Details: `<cli> event <id>`" (server/inbox.ts,
+// server/events.ts). The desktop app draws such a message as a card no hook
+// can redraw, so the mod takes exactly those messages at session.receive and
+// submits the same text as its own prompt, whose row it can redraw. Should
+// that submission be refused or fail, the original message goes on as it
+// came.
 //
-// A run is a stretch of turns those notices started with no typed prompt
-// between them. The notice rows, and the tool calls and replies of those
-// turns, draw nothing; the row above the prompt shows the run's counts. A ⌘⇧O
+// A run is a stretch of turns those relayed prompts started with no typed
+// prompt between them. Their rows, Claude's replies in those turns and the
+// tool calls that only work on the notices' docs (the editor CLI, and Read,
+// Edit or Write on a doc a notice named) draw nothing; any other tool call
+// stays in view. The row above the prompt shows the run's counts. A ⌘⇧O
 // turn keeps its answer, which belongs in chat, and so does any reply that
-// ends in a question (a go-ahead the user must give in chat).
+// asks the user something.
 //
 // Only the drawing changes: what the model reads is the notice as the editor
 // wrote it, framed as from this plugin.
@@ -21,9 +25,10 @@ import type { Register, StateDollar } from 'claude-code'
 
 import type { Counts, EditorTurn, Run, Runs } from '../types'
 
-// The header names the editor: "Live Markdown" now, "Kairos editor" from a
-// server started before the rename. Any name is taken.
-const HEADER = /\[[^\]\n]* at localhost:\d+\]\s*/
+// Exactly the header server/inbox.ts puts first: anything else is left alone.
+const HEADER = /^\[Live Markdown at localhost:\d+\][ \n]/
+const NOTICE = /^(.+)\. Details: `[^`\n]* event ([\w-]+)`$/
+const ME = 'live-markdown-status'
 
 const ZERO: Counts = {
   comments: 0,
@@ -64,30 +69,44 @@ const KINDS: [RegExp, keyof Counts][] = [
   [/^Part of an edit to (.+?) was lost/, 'lost'],
 ]
 
-const NOTICE_TAIL = /Details: `[^`]*\bevent ([\w-]+)`/
-
-export function isEditorText(text: string): boolean {
-  return HEADER.test(text) || NOTICE_TAIL.test(text)
-}
-
+/**
+ * The notices in an editor message, or none when the text is not one: it
+ * must start with the editor's header, and every line after it must be a
+ * notice.
+ */
 export function parseNotices(text: string): Notice[] {
-  if (!isEditorText(text)) return []
-  return text
+  if (!HEADER.test(text)) return []
+  const lines = text
+    .replace(HEADER, '')
     .split('\n')
-    .map((l) => l.trim().replace(HEADER, ''))
-    .filter((l) => NOTICE_TAIL.test(l))
-    .map((l) => {
-      const id = NOTICE_TAIL.exec(l)?.[1] ?? null
-      for (const [re, kind] of KINDS) {
-        const m = re.exec(l)
-        if (m) return { kind, file: m[1] ?? null, id }
-      }
-      return { kind: null, file: null, id }
-    })
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const notices: Notice[] = []
+  for (const l of lines) {
+    const m = NOTICE.exec(l)
+    if (!m) return []
+    const [, summary, id] = m
+    const known = KINDS.map(([re, kind]) => ({ kind, m: re.exec(summary!) })).find((k) => k.m)
+    notices.push({ kind: known?.kind ?? null, file: known?.m?.[1] ?? null, id: id ?? null })
+  }
+  return notices
 }
 
-export function eventIds(text: string): string[] {
-  return [...text.matchAll(/\bevent ([\w-]+)`/g)].map((m) => m[1]!)
+/** Whether a tool call only works on the run's docs, so it may fold away. */
+export function isDocWork(tool: string, input: { command?: unknown; file_path?: unknown }, files: string[]): boolean {
+  if (tool === 'Bash') {
+    // Each command of it runs the editor's CLI, and nothing else.
+    const parts = String(input.command ?? '')
+      .split(/&&|\|\||[;|\n]/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+    return parts.length > 0 && parts.every((p) => /^(bun\s+)?\S*cli\.ts\s+(event|show|comments|context|status|done|reply|resolve|comment)\b/.test(p))
+  }
+  if (tool === 'Read' || tool === 'Edit' || tool === 'Write') {
+    const path = String(input.file_path ?? '')
+    return files.some((f) => path === f || path.endsWith(`/${f}`))
+  }
+  return false
 }
 
 // The desktop app draws an assistant block under its API message id and
@@ -145,22 +164,20 @@ function bump(run: Run, add: Partial<Counts>, files: string[] = []): Run {
   return { ...run, counts, files: [...new Set([...run.files, ...files])] }
 }
 
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((b: { type?: string; text?: string }) => (b?.type === 'text' ? (b.text ?? '') : ''))
-    .join('\n')
-}
-
-// Notices already counted, so a notice seen at both prompt.submit and
-// session.append counts once. Lost on a reload, which only risks a recount.
+// Notices already counted, so a notice seen twice counts once. Lost on a
+// reload, which only risks a recount.
 const counted = new Set<string>()
-// What prompt.submit learned about the turn it is about to start.
-let pending: { editor: boolean; overall: boolean } | null = null
+// Relayed texts whose turn has not started yet: only such a turn is an
+// editor turn, never one whose typed prompt merely looks like a notice.
+const relayed: string[] = []
+// Texts being relayed now and how their submission went, so a relay hook
+// that fails late lets the original through only if the submission did not
+// go out.
+const relaying = new Map<string, 'under way' | 'sent' | 'refused' | 'failed'>()
 // Whether a main-loop turn is running, so a relayed notice joins it, as the
 // inbox would have delivered it, instead of waiting for it to end.
 let isBusy = false
+
 async function record($: StateDollar, notices: Notice[]): Promise<void> {
   const fresh = notices.filter((n) => !n.id || !counted.has(n.id))
   if (!fresh.length) return
@@ -204,31 +221,42 @@ async function countClaude($: StateDollar, add: Partial<Counts>, files: string[]
 }
 
 export const register: Register = (on) => {
-  // Take each editor notice before it becomes a card, and submit it as the
+  // Take each editor message before it becomes a card, and submit it as the
   // mod's own prompt (framed as from this plugin, never as the user's words).
   on('session.receive', async ($, e, next) => {
-    if (e.agentId) return next(e)
+    if (e.agentId || e.origin.kind !== 'peer') return next(e)
     const notices = parseNotices(e.text)
     if (!notices.length) return next(e)
-    await record($, notices)
-    // Taken before it is resubmitted: a resubmission that fails loses the
-    // notice, so say so, and the user can ask Claude to check for comments.
-    void $.prompt.submit(isBusy ? { text: e.text, wait: false } : { text: e.text }).catch(() =>
-      $.ui.toast('Live Markdown: a notice could not be relayed. Ask Claude to check for comments.'),
+    const joins = isBusy
+    if (!joins) relayed.push(e.text)
+    relaying.set(e.text, 'under way')
+    const sent = $.prompt.submit(joins ? { text: e.text, wait: false } : { text: e.text }).then(
+      (r) => (r.drop === undefined ? 'sent' : 'refused') as 'sent' | 'refused',
+      () => 'failed' as const,
     )
+    void sent.then((how) => relaying.has(e.text) && relaying.set(e.text, how))
+    // It resolves as the turn starts or the prompt enters a running turn,
+    // which can take until that turn ends: past a moment, it is under way.
+    const outcome = await Promise.race([sent, $.clock.sleep(1500).then(() => 'under way')])
+    relaying.delete(e.text)
+    if (outcome === 'refused' || outcome === 'failed') {
+      const i = relayed.indexOf(e.text)
+      if (i >= 0) relayed.splice(i, 1)
+      return next(e)
+    }
+    await record($, notices)
     return { consumed: 'relayed as a live-markdown-status prompt' }
-  }).catch(($, e, next) => next(e))
+  }).catch(($, e, next) => {
+    const how = relaying.get(e.text)
+    relaying.delete(e.text)
+    return how === 'under way' || how === 'sent' ? { consumed: 'relayed as a live-markdown-status prompt' } : next(e)
+  })
 
+  // Something else arriving in a running editor turn (the user typing, say)
+  // ends the hiding for the rest of it, and the run.
   on('prompt.submit', async ($, e, next) => {
-    const notices = parseNotices(e.text)
-    if (notices.length) {
-      await record($, notices)
-      if (!e.turnId) pending = { editor: true, overall: notices.every((n) => n.kind === 'asks') }
-    } else if (!e.turnId) {
-      pending = { editor: false, overall: false }
-    } else {
-      // The user typed into a running editor turn: what follows answers them,
-      // so it stays visible, and the run ends.
+    const origin = e.origin as { kind: string; name?: string } | undefined
+    if (e.turnId && !(origin?.kind === 'plugin' && origin.name === ME) && (await read($, turn))) {
       await update($, turn, () => null)
       await update($, runs, (r) => ({ ...r, current: null }))
     }
@@ -237,18 +265,16 @@ export const register: Register = (on) => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId) return next(e)
-    const notices = parseNotices(e.text)
-    const p = pending
-    pending = null
-    const isEditor = notices.length > 0 || p?.editor === true
-    const overall = notices.length ? notices.every((n) => n.kind === 'asks') : p?.overall === true
     isBusy = true
-    if (isEditor) {
+    const i = relayed.findIndex((t) => t.trim() === e.text.trim() || e.text.includes(t.trim()))
+    if (i >= 0) {
+      const [text] = relayed.splice(i, 1)
+      const overall = parseNotices(text!).every((n) => n.kind === 'asks')
       await update($, turn, () => ({ id: e.turnId, overall }))
     } else {
       await update($, turn, () => null)
       // A typed prompt ends the run; a bare continuation does not.
-      if (e.text || p) await update($, runs, (r) => ({ ...r, current: null }))
+      if (e.text) await update($, runs, (r) => ({ ...r, current: null }))
     }
     return next(e)
   })
@@ -263,10 +289,14 @@ export const register: Register = (on) => {
   on('tool.call', async ($, e, next) => {
     if (e.agentId) return next(e)
     const t = await read($, turn)
-    if (t) await hide($, [e.tool_use_id])
+    const r = await read($, runs)
+    const run = r.list.find((x) => x.id === r.current)
+    if (t && run && isDocWork(e.tool, e as { command?: unknown; file_path?: unknown }, run.files)) {
+      await hide($, [e.tool_use_id])
+    }
     // Count Claude's work whenever a run is under way, also when a notice
     // came in during a turn the user started; only hiding is per turn.
-    if (t || (await read($, runs)).current) {
+    if (t || run) {
       if (e.tool === 'Edit' || e.tool === 'Write') {
         if (e.file_path.endsWith('.md')) await countClaude($, { claudeEdits: 1 })
       } else if (e.tool === 'Bash') {
@@ -287,10 +317,7 @@ export const register: Register = (on) => {
   on('session.append', async ($, e, next) => {
     if (e.agentId) return next(e)
     const m = e.message
-    if (m.type === 'user') {
-      const notices = parseNotices(textOf(m.content))
-      if (notices.length) await record($, notices)
-    } else if (m.type === 'assistant') {
+    if (m.type === 'assistant') {
       const t = await read($, turn)
       const isHidden = !!t && !t.overall
       const keys = [e.uuid]
@@ -304,9 +331,11 @@ export const register: Register = (on) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // A notice row draws nothing: the row above the prompt carries the run.
+  // A relayed notice's row draws nothing: the row above the prompt carries
+  // the run. Only this mod's own prompts, never a typed or another's.
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
-    if (!isEditorText(e.props.text)) return next(e)
+    const origin = e.props.origin as { kind: string; name?: string }
+    if (!(origin.kind === 'plugin' && origin.name === ME) || !parseNotices(e.props.text).length) return next(e)
     const { Box } = $.ui.resolve(e)
     return <Box />
   })

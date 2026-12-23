@@ -91,7 +91,9 @@ Each comment or edit normally shows in your Claude chat as a message from anothe
 followed by Claude's handling of it. The `live-markdown-status` mod replaces all of that with
 one line above the prompt box, such as "Live Markdown · proposal.md · 2 comments, 1 edit by
 you · Claude: 3 edits, 1 reply". The line clears when you type a prompt. Claude's answer to
-⌘⇧O, and any question Claude asks you, still show in chat.
+⌘⇧O, any question Claude asks you, and any tool call beyond the editor's CLI and the doc
+itself (a command, a code change) still show in chat. The mod takes only messages that start
+exactly with the editor's header and hold nothing but its notices.
 
 Install it from a terminal session's prompt:
 
