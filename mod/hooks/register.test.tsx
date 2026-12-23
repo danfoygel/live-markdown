@@ -50,6 +50,11 @@ test('only the editor CLI and the run\'s own docs count as doc work', () => {
   expect(isDocWork('Edit', { file_path: '/repo/src/app.ts' }, files)).toBe(false)
   expect(isDocWork('Write', { file_path: '/repo/xdocs/plan.md' }, files)).toBe(false)
   expect(isDocWork('WebFetch', {}, files)).toBe(false)
+  expect(isDocWork('Bash', { command: `${CLI} reply t_1 "$HOME"` }, files)).toBe(false)
+  // A name from a notice that is no plain Markdown doc hides nothing.
+  for (const f of ['.ssh/authorized_keys', '../../.bashrc', 'notes/../../x.md', '.hidden/plan.md', 'run.sh']) {
+    expect(isDocWork('Write', { file_path: `/home/u/${f}` }, [f])).toBe(false)
+  }
 })
 
 test('a reply that asks the user something is told apart from one that does not', () => {

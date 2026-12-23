@@ -102,9 +102,10 @@ export function parseNotices(text: string): Notice[] {
 export function isDocWork(tool: string, input: { command?: unknown; file_path?: unknown }, files: string[]): boolean {
   if (tool === 'Bash') {
     const command = String(input.command ?? '')
-    // Nothing that runs or writes anything else: no substitution, redirection
-    // or background job. A reply quoting such a character stays in view.
-    if (/[`<>]|\$\(|(^|[^&])&([^&]|$)/.test(command)) return false
+    // Nothing that runs or writes anything else: no expansion or substitution,
+    // redirection or background job. A reply quoting such a character stays
+    // in view.
+    if (/[`<>$]|(^|[^&])&([^&]|$)/.test(command)) return false
     // Each command of it runs the editor's CLI, and nothing else.
     const parts = command
       .split(/&&|\|\||[;|\n]/)
@@ -113,8 +114,12 @@ export function isDocWork(tool: string, input: { command?: unknown; file_path?: 
     return parts.length > 0 && parts.every((p) => /^(EDITOR_PORT=\d+\s+)?(bun\s+)?\S*cli\.ts\s+(event|show|comments|context|status|done|reply|resolve|comment)\b/.test(p))
   }
   if (tool === 'Read' || tool === 'Edit' || tool === 'Write') {
+    // Only a Markdown doc, named plainly: a notice is text, so a name in it
+    // that climbs out (..) or reaches a hidden folder (.ssh) counts for
+    // nothing, and no other kind of file is ever folded away.
     const path = String(input.file_path ?? '')
-    return files.some((f) => path === f || path.endsWith(`/${f}`))
+    const plain = (f: string) => f.endsWith('.md') && !f.split('/').some((part) => part === '' || part.startsWith('.'))
+    return path.endsWith('.md') && files.some((f) => plain(f) && (path === f || path.endsWith(`/${f}`)))
   }
   return false
 }
