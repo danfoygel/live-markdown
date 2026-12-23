@@ -15,7 +15,8 @@
 // Edit or Write on a doc a notice named) draw nothing; any other tool call
 // stays in view. The row above the prompt shows the run's counts. A ⌘⇧O
 // turn keeps its answer, which belongs in chat, and so does any reply that
-// asks the user something.
+// asks the user something. /live-markdown-details, or the button on the
+// status row, shows everything again, and hides it again.
 //
 // Only the drawing changes: what the model reads is the notice as the editor
 // wrote it, framed as from this plugin.
@@ -57,6 +58,11 @@ const hidden = atom({ plugin: 'live-markdown-status', key: 'hidden' } as const, 
   shape: 'hidden-1',
 })
 const MAX_HIDDEN = 3000
+// Whether the user asked to see what the mod folds away: /live-markdown-details
+// or the button on the status row. Kept for the session; a resumed session
+// starts with nothing hidden, as the hidden list is not kept with it.
+const reveal = atom({ plugin: 'live-markdown-status', key: 'reveal' } as const, false)
+const COMMAND = 'live-markdown-details'
 
 type Notice = { kind: keyof Counts | null; file: string | null; id: string | null }
 
@@ -221,6 +227,19 @@ async function countClaude($: StateDollar, add: Partial<Counts>, files: string[]
 }
 
 export const register: Register = (on) => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: COMMAND,
+      description: 'Show, or fold away again, the Live Markdown activity the status line stands for',
+    })
+    return next(e)
+  })
+
+  on('command.run', { command: COMMAND }, async ($) => {
+    const shown = await update($, reveal, (v) => !v)
+    return { text: shown ? 'Showing Live Markdown activity in full.' : 'Folding Live Markdown activity into the status line.' }
+  })
+
   // Take each editor message before it becomes a card, and submit it as the
   // mod's own prompt (framed as from this plugin, never as the user's words).
   on('session.receive', async ($, e, next) => {
@@ -333,7 +352,8 @@ export const register: Register = (on) => {
 
   // A relayed notice's row draws nothing: the row above the prompt carries
   // the run. Only this mod's own prompts, never a typed or another's.
-  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    if (await read($, reveal)) return next(e)
     const origin = e.props.origin as { kind: string; name?: string }
     if (!(origin.kind === 'plugin' && origin.name === ME) || !parseNotices(e.props.text).length) return next(e)
     const { Box } = $.ui.resolve(e)
@@ -346,17 +366,23 @@ export const register: Register = (on) => {
     const run = r.list.find((x) => x.id === r.current)
     if (!run) return next(e)
     const t = await read($, turn)
-    const { Box, Text } = $.ui.resolve(e)
+    const shown = await read($, reveal)
+    const { Box, Button, Text } = $.ui.resolve(e)
     return (
       <Box>
-        <Text dimColor>{line(run, t !== null)}</Text>
+        <Text dimColor>{line(run, t !== null)} </Text>
+        <Button
+          key="details"
+          label={shown ? 'Fold away' : 'Show details'}
+          onPress={() => update($, reveal, (v) => !v)}
+        />
       </Box>
     )
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     // A question is for the user to answer in chat: never fold it away.
-    if (asksUser(e.props.text)) return next(e)
+    if (asksUser(e.props.text) || (await read($, reveal))) return next(e)
     const list = await read($, hidden)
     const isHidden = list.includes(e.requestId) || list.includes(textKey(e.props.text))
     if (!isHidden) return next(e)
@@ -365,6 +391,7 @@ export const register: Register = (on) => {
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if (await read($, reveal)) return next(e)
     const isHidden = (await read($, hidden)).includes(e.props.tool_use_id)
     if (!isHidden) return next(e)
     const { Box } = $.ui.resolve(e)
@@ -372,12 +399,14 @@ export const register: Register = (on) => {
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    if (await read($, reveal)) return next(e)
     if (!(await read($, hidden)).includes(e.props.tool_use_id)) return next(e)
     const { Box } = $.ui.resolve(e)
     return <Box />
   })
 
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    if (await read($, reveal)) return next(e)
     const ids = e.props.calls.map((c) => c.tool_use_id)
     if (!ids.length || ids.some((id) => !id)) return next(e)
     const list = await read($, hidden)

@@ -198,7 +198,7 @@ test('the row above the prompt shows the run under way, until the user types', a
   await $.session.receive({ origin: { kind: 'peer' }, text: COMMENT })
   await $.turn.start({ text: COMMENT, turnId: 'turn-1' })
   const band = await $.ui.mount(BAND)
-  expect((await band.find({ type: 'Text' }))?.text).toBe('Live Markdown · plan.md · 1 comment · working…')
+  expect((await band.find({ type: 'Text' }))?.text?.trim()).toBe('Live Markdown · plan.md · 1 comment · working…')
   await band.unmount()
 
   await $.prompt.submit({ text: 'thanks', origin: { kind: 'composer' }, wait: true })
@@ -227,4 +227,48 @@ test('only an editor message from a peer is taken, and a refused relay lets it t
   refuse = true
   expect(await $.session.receive({ origin: { kind: 'peer' }, text: TWO })).toEqual({ text: TWO })
   expect(submitted).toEqual([COMMENT])
+})
+
+test('the user can show what is folded away, and fold it again', async ($, on) => {
+  const calls: string[] = []
+  on('tool.call', (_, e) => (calls.push(e.tool_use_id), { result: {} }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.receive', (_, e) => ({ text: e.text }))
+  on('clock.sleep', () => new Promise<never>(() => {}))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('command.register', () => ({ value: { command: 'live-markdown-details' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.session.receive({ origin: { kind: 'peer' }, text: COMMENT })
+  await $.turn.start({ text: COMMENT, turnId: 'turn-1' })
+  await $.tool.call({ tool: 'Bash', command: `${CLI} done t_1` })
+
+  const ROW = {
+    plugin: MOD,
+    surface: 'desktop',
+    component: 'ToolUse',
+    requestId: calls[0]!,
+    props: { tool_use_id: calls[0]!, tool: 'Bash', input: {}, isRunning: false, isErrored: false, isInterrupted: false },
+  } as never
+  const kept = async () => {
+    const row = await $.ui.mount(ROW)
+    const k = await row.keepsBeneath()
+    await row.unmount()
+    return k
+  }
+  expect(await kept()).toBe(false)
+
+  const band = await $.ui.mount({
+    plugin: MOD,
+    surface: 'desktop',
+    component: 'AbovePrompt',
+    props: { hasSurvey: false, bodyColumns: 80 },
+  } as never)
+  await band.press({ key: 'details' })
+  await band.unmount()
+  expect(await kept()).toBe(true)
+
+  await $.command.run({ command: 'live-markdown-details', args: '' } as never)
+  expect(await kept()).toBe(false)
 })

@@ -34,6 +34,7 @@ declare module 'claude-code' {
       runs: Shaped<Runs>
       turn: EditorTurn
       hidden: Shaped<string[]>
+      reveal: boolean
     }
   }
 }
