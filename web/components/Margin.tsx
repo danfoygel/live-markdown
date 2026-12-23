@@ -16,6 +16,9 @@ import { CommentMarker, NewCommentCard, ThreadCard } from "./Threads";
  * Lays out the margin beside `grid` after every render, and returns whether
  * it's in the narrow layout (threads collapsed to markers).
  */
+/** Shown instead of a new comment on a file outside a git repo (server/comments.ts). */
+export const NEEDS_REPO = "Comments need a git repo, and this file isn't in one.";
+
 export function useCommentMargin(opts: {
   gridRef: RefObject<HTMLDivElement | null>;
   marginRef: RefObject<HTMLDivElement | null>;

@@ -24,7 +24,7 @@ describe("foldText", () => {
 
 describe("matchOffsets", () => {
   test("finds every non-overlapping match, case-insensitively", () => {
-    expect(matchOffsets("Kairos and kairos", "KAIROS")).toEqual([0, 11]);
+    expect(matchOffsets("Ada and ada", "ADA")).toEqual([0, 8]);
     expect(matchOffsets("aaaa", "aa")).toEqual([0, 2]);
     expect(matchOffsets("anything", "")).toEqual([]);
   });

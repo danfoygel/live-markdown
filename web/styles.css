@@ -362,8 +362,7 @@ kbd {
   white-space: nowrap;
 }
 
-.pill-wrap,
-.pop-anchor {
+.pill-wrap {
   position: relative;
 }
 
@@ -413,60 +412,6 @@ kbd {
   font-weight: 600;
 }
 
-.pop-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.pop-actions.right {
-  justify-content: flex-end;
-}
-
-.note {
-  background: var(--bg-soft);
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 12.5px;
-  color: var(--text-soft);
-}
-
-.warn {
-  background: color-mix(in srgb, var(--amber) 12%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
-  border-radius: 8px;
-  padding: 10px;
-  font-size: 13px;
-}
-
-.remote-diff {
-  max-height: 260px;
-  overflow: auto;
-  margin-top: 8px;
-  background: var(--bg);
-  border-radius: 6px;
-  padding: 4px 12px;
-}
-
-.sync-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
-}
-.sync-label {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-weight: 600;
-}
-.sync-title {
-  font-weight: 500;
-}
-.sync-link-form {
-  display: flex;
-  gap: 6px;
-}
-.sync-link-form input,
 .bubble-link input {
   flex: 1;
   min-width: 0;
@@ -647,42 +592,6 @@ kbd {
 .pal-empty {
   padding: 12px;
   color: var(--text-muted);
-}
-
-.dialog {
-  width: min(680px, 94vw);
-  max-height: 80vh;
-  overflow-y: auto;
-  background: var(--bg);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  font-size: 14px;
-}
-.dialog p {
-  margin: 0;
-}
-.dialog-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-.report {
-  font-family: var(--mono);
-  font-size: 12px;
-  background: var(--bg-soft);
-  padding: 10px;
-  border-radius: 6px;
-  white-space: pre-wrap;
-  margin: 0;
-}
-.force {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  color: var(--red);
 }
 
 .toasts {
@@ -1022,7 +931,7 @@ kbd {
   border-radius: 4px;
 }
 
-/* Images show their alt text as a caption (it becomes the Notion caption). */
+/* Images show their alt text as a caption. */
 .doc .img-figure {
   display: inline-block;
   max-width: 100%;
@@ -1032,8 +941,7 @@ kbd {
   display: block;
   height: auto;
 }
-/* A paragraph holding only images shows them side by side, as columns do in Notion
-   (the Notion push turns it into a columns block). */
+/* A paragraph holding only images shows them side by side, as columns do in Notion. */
 .doc p:has(> .img-figure ~ .img-figure) {
   display: flex;
   gap: 16px;

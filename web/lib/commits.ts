@@ -1,5 +1,5 @@
-// Commit subjects for one doc often share a long prefix ("docs: 'Cool Ways Kairos
-// Uses Claude' draft, eighth pass (...)"), which pushes the part that tells them
+// Commit subjects for one doc often share a long prefix ("docs: 'Cool Ways Teams
+// Use Claude' draft, eighth pass (...)"), which pushes the part that tells them
 // apart out of view in the baseline dropdown and the History panel (Jesse,
 // 2026-10-03, looking for "changes since the eighth pass"). Titles drop a prefix,
 // cut at a word boundary, that the commit shares with at least two others.
@@ -34,7 +34,7 @@ export function commitTitles(commits: Commit[]): Map<string, string> {
   return titles;
 }
 
-/** A baseline label such as "fd30cae6c eighth pass (edits in the Kairos editor)". */
+/** A baseline label such as "fd30cae6c eighth pass (edits in the editor)". */
 export function commitLabel(c: Commit, titles: Map<string, string>): string {
   return `${c.short} ${(titles.get(c.hash) ?? c.subject).replace(/^…/, "")}`;
 }

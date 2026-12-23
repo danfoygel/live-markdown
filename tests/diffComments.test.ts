@@ -84,8 +84,8 @@ describe("offset maps", () => {
     expect(newText.slice(m.forward(oldText.indexOf("beta")))).toBe("gamma.");
     // A range of only removed text maps to an empty range at that spot,
     // never to the neighbouring character (a bug found 2026-10-12).
-    const removed = "Kairos runs, faster than anyone.";
-    const kept = "Kairos runs.";
+    const removed = "Ada runs, faster than anyone.";
+    const kept = "Ada runs.";
     const r = offsetMap(removed, kept).forwardRange(
       removed.indexOf("faster"),
       removed.indexOf("anyone") + 6,

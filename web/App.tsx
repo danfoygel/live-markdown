@@ -1,25 +1,12 @@
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type {
-  Commit,
-  FileInfo,
-  Snapshot,
-  SyncLink,
-  SyncTarget,
-  Thread,
-} from "../shared/types";
+import type { Commit, FileInfo, Snapshot, Thread } from "../shared/types";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FindBar, type FindRequest, type FindStatus } from "./components/FindBar";
 import { Palette, type PaletteItem } from "./components/Palette";
 import { RawEditor, type RawHandle } from "./components/RawEditor";
 import { WordCount } from "./components/WordCount";
-import {
-  ClaudePill,
-  HistoryPanel,
-  SyncDialog,
-  SyncPanel,
-  type SyncPreview,
-} from "./components/Panels";
+import { ClaudePill, HistoryPanel } from "./components/Panels";
 import { ago } from "./components/Threads";
 import { changeCount, DiffView, type DiffHandle } from "./diff/DiffView";
 import { diffDocs } from "./diff/engine";
@@ -146,7 +133,7 @@ export function App() {
   const [online, setOnline] = useState(true);
   const [showResolved, setShowResolved] = useState(false);
   const [sidebar, setSidebar] = useState(false);
-  const [panel, setPanel] = useState<null | "sync" | "history">(null);
+  const [panel, setPanel] = useState<null | "history">(null);
   const [palette, setPalette] = useState<null | "commands" | "files" | Picker>(null);
   const [files, setFiles] = useState<{ recent: FileEntry[]; repo: FileEntry[] }>({
     recent: [],
@@ -162,9 +149,6 @@ export function App() {
   const baselineSource = useRef<string | null>(null);
   const [baseTick, setBaseTick] = useState(0);
   const [currentText, setCurrentText] = useState("");
-  const [links, setLinks] = useState<SyncLink[]>([]);
-  const [syncBusy, setSyncBusy] = useState<string | null>(null);
-  const [syncPreview, setSyncPreview] = useState<SyncPreview | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [outline, setOutline] = useState<{ text: string; level: number; pos: number }[]>([]);
   // The open file's editor, for the word count.
@@ -251,7 +235,7 @@ export function App() {
   useEffect(() => {
     if (!path) {
       setFile(null);
-      document.title = "Kairos editor";
+      document.title = "Live Markdown";
       return;
     }
     let cancelled = false;
@@ -263,14 +247,12 @@ export function App() {
         setFile(info);
         setCurrentText(info.text);
         setRawText(info.text);
-        document.title = `${info.display.split("/").pop()} · Kairos editor`;
-        const [t, l] = await Promise.all([
-          api<{ threads: Thread[] }>(`/api/threads?path=${encodeURIComponent(info.path)}`),
-          api<{ links: SyncLink[] }>(`/api/sync?path=${encodeURIComponent(info.path)}`),
-        ]);
+        document.title = `${info.display.split("/").pop()} · Live Markdown`;
+        const t = await api<{ threads: Thread[] }>(
+          `/api/threads?path=${encodeURIComponent(info.path)}`,
+        );
         if (cancelled) return;
         setThreads(t.threads);
-        setLinks(l.links);
         void refreshHistory(info.path);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -543,53 +525,6 @@ export function App() {
     [beforeSnapshot, fail, file, showDiff, toast],
   );
 
-  // ---- Sync ----------------------------------------------------------------
-  const linkTarget = async (target: SyncTarget, url: string) => {
-    if (!file) return;
-    setSyncBusy(target);
-    try {
-      await api("/api/sync/link", { path: file.path, target, url });
-      const l = await api<{ links: SyncLink[] }>(`/api/sync?path=${encodeURIComponent(file.path)}`);
-      setLinks(l.links);
-    } catch (e) {
-      fail(e);
-    } finally {
-      setSyncBusy(null);
-    }
-  };
-
-  const previewPush = async (target: SyncTarget) => {
-    if (!file) return;
-    await handle.current?.flush();
-    setSyncBusy(target);
-    try {
-      setSyncPreview(await api<SyncPreview>("/api/sync/preview", { path: file.path, target }));
-    } catch (e) {
-      fail(e);
-    } finally {
-      setSyncBusy(null);
-    }
-  };
-
-  const doPush = async (force: boolean) => {
-    if (!file || !syncPreview) return;
-    const target = syncPreview.link.target;
-    setSyncBusy(target);
-    try {
-      const r = await api<{ link: SyncLink }>("/api/sync/push", { path: file.path, target, force });
-      setLinks((ls) => ls.map((l) => (l.target === target ? r.link : l)));
-      setSyncPreview(null);
-      toast({
-        text: `Pushed to ${target === "notion" ? "Notion" : "Google Docs"}`,
-        actions: [{ label: "Open", run: () => window.open(r.link.url, "_blank") }],
-      });
-    } catch (e) {
-      fail(e);
-    } finally {
-      setSyncBusy(null);
-    }
-  };
-
   // ---- Restore / undo ------------------------------------------------------
   const restore = async (ref: string, label: string) => {
     if (
@@ -658,17 +593,6 @@ export function App() {
     });
     setOutline((prev) => (JSON.stringify(prev) === JSON.stringify(out) ? prev : out));
   }, []);
-
-  // The Sync popover closes on a click anywhere outside it. The history
-  // drawer is a side panel and stays until closed.
-  useEffect(() => {
-    if (panel !== "sync") return;
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest(".pop-anchor.open")) setPanel(null);
-    };
-    document.addEventListener("mousedown", onDown, true);
-    return () => document.removeEventListener("mousedown", onDown, true);
-  }, [panel]);
 
   // ---- Keyboard ------------------------------------------------------------
   // Comments work in the diff views too (Jesse, 2026-10-12).
@@ -1007,16 +931,7 @@ export function App() {
         hint: "⌘\\",
         run: () => setSidebar((s) => !s),
       },
-      { id: "sync", label: "Sync settings", run: () => setPanel("sync") },
     ];
-    if (links.some((l) => l.target === "notion"))
-      items.push({ id: "push-n", label: "Push to Notion", run: () => void previewPush("notion") });
-    if (links.some((l) => l.target === "gdoc"))
-      items.push({
-        id: "push-g",
-        label: "Push to Google Doc",
-        run: () => void previewPush("gdoc"),
-      });
     if (history?.beforeClaudeRound) {
       items.push({
         id: "diff-claude-round",
@@ -1064,7 +979,7 @@ export function App() {
       }
     }
     return items;
-  }, [history, links, mode, showDiff, showResolved, file, baseline]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [history, mode, showDiff, showResolved, file, baseline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fileItems: PaletteItem[] = useMemo(
     () => fileEntries([...files.recent, ...files.repo], null, (f) => openPath(f.path)),
@@ -1095,7 +1010,7 @@ export function App() {
       {sidebar && (
         <aside className="sidebar">
           <div className="side-brand" onClick={() => openPath("")}>
-            Kairos editor
+            Live Markdown
           </div>
           {file && outline.length > 0 && (
             <>
@@ -1162,7 +1077,7 @@ export function App() {
               {saveProblem && <span className="save-state s-error">{saveProblem}</span>}
             </>
           ) : (
-            <div className="crumb">Kairos editor</div>
+            <div className="crumb">Live Markdown</div>
           )}
           <span className="spacer" />
           <ClaudePill listening={listening} />
@@ -1199,26 +1114,6 @@ export function App() {
               >
                 History
               </button>
-              <div className={`pop-anchor${panel === "sync" ? " open" : ""}`}>
-                <button
-                  className={`btn ghost${panel === "sync" ? " on" : ""}`}
-                  onClick={() => setPanel(panel === "sync" ? null : "sync")}
-                >
-                  Sync
-                </button>
-                {panel === "sync" && (
-                  <SyncPanel
-                    links={links}
-                    busy={syncBusy}
-                    onLink={(t, u) => void linkTarget(t, u)}
-                    onUnlink={async (t) => {
-                      await api("/api/sync/unlink", { path: file.path, target: t });
-                      setLinks((ls) => ls.filter((l) => l.target !== t));
-                    }}
-                    onPush={(t) => void previewPush(t)}
-                  />
-                )}
-              </div>
             </>
           )}
           <button
@@ -1288,18 +1183,6 @@ export function App() {
                     Before Claude's last edit
                   </option>
                 )}
-              {links
-                .filter((l) => l.lastPush?.snapshot)
-                .map((l) => (
-                  <option
-                    key={l.target}
-                    value={`snap:${l.lastPush!.snapshot}`}
-                    data-label={`the last ${l.target === "notion" ? "Notion" : "Google Doc"} push`}
-                  >
-                    Last {l.target === "notion" ? "Notion" : "Google Doc"} push (
-                    {ago(l.lastPush!.at)})
-                  </option>
-                ))}
               <optgroup label="Commits">
                 {history?.commits.map((c, i) => (
                   <option
@@ -1411,6 +1294,7 @@ export function App() {
                       onFindStatus={setFindStatus}
                       review={{
                         path: file.path,
+                        canComment: file.repoRoot !== null,
                         threads,
                         showResolved,
                         listening,
@@ -1484,14 +1368,6 @@ export function App() {
           onClose={() => setPalette(null)}
         />
       )}
-      {syncPreview && (
-        <SyncDialog
-          preview={syncPreview}
-          busy={!!syncBusy}
-          onPush={(f) => void doPush(f)}
-          onClose={() => setSyncPreview(null)}
-        />
-      )}
 
       <div className="toasts">
         {toasts.map((t) => (
@@ -1530,7 +1406,7 @@ function Home(props: {
   const dirty = props.files.repo.filter((f) => f.dirty);
   return (
     <div className="home">
-      <h1>Kairos editor</h1>
+      <h1>Live Markdown</h1>
       <p className="muted">
         Open any markdown file with <kbd>⌘P</kbd>, or from Claude Code with{" "}
         <code>bun lab/editor/cli.ts open &lt;file&gt;</code>.

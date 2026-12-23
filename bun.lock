@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@kairos/lab-editor",
+      "name": "live-markdown",
       "dependencies": {
         "@floating-ui/dom": "^1.8.0",
         "@tiptap/extension-code": "^3.31.3",

@@ -53,8 +53,8 @@ const LocalImage = Image.extend({
       },
     };
   },
-  // In the editor an image shows its alt text underneath as a caption, since the
-  // alt text is what becomes the caption in Notion (Jesse, 2026-10-03). Selecting
+  // In the editor an image shows its alt text underneath as a caption (Jesse,
+  // 2026-10-03). Selecting
   // the image opens a toolbar to edit it (EditorView.tsx). Only runs in a browser.
   addNodeView() {
     return ({ node }) => {

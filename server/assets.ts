@@ -31,7 +31,7 @@ const EXT_FOR_TYPE: Record<string, string> = {
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
 const GITIGNORE =
-  "# Images pasted into the Kairos editor stay out of git by default.\n" +
+  "# Images pasted into Live Markdown stay out of git by default.\n" +
   "# Commit one on purpose with `git add -f <file>`.\n*\n";
 
 /** True for a src naming a file on disk, false for a URL (https:, data:, //host). */
@@ -82,13 +82,4 @@ export function saveAsset(docPath: string, name: string, bytes: Uint8Array, type
   for (let i = 2; existsSync(file); i++) file = join(dir, `${stem}-${i}${ext}`);
   writeFileSync(file, bytes);
   return `${encodeURIComponent(basename(dir))}/${encodeURIComponent(basename(file))}`;
-}
-
-/** Local image srcs referenced by a markdown document, in order. */
-export function localImageRefs(markdown: string): string[] {
-  const out: string[] = [];
-  for (const m of markdown.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
-    if (isLocalImageSrc(m[1])) out.push(m[1]);
-  }
-  return out;
 }
