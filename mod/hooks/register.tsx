@@ -27,8 +27,12 @@ import type { Register, StateDollar } from 'claude-code'
 import type { Counts, EditorTurn, Run, Runs } from '../types'
 
 // Exactly the header server/inbox.ts puts first: anything else is left alone.
-const HEADER = /^\[Live Markdown at localhost:\d+\][ \n]/
-const NOTICE = /^(.+)\. Details: `[^`\n]* event ([\w-]+)`$/
+const HEADER = /^\[Live Markdown at localhost:(\d+)\][ \n]/
+const NOTICE = /^(.+)\. Details: `([^`\n]*) event ([\w-]+)`$/
+// The editor's CLI as its notices name it: bun and an absolute path to
+// cli.ts, with EDITOR_PORT=<port> before it on any port but 3070.
+const CLI = /^(?:EDITOR_PORT=(\d+) )?bun (\/\S*\/cli\.ts)$/
+const SUBCOMMAND = /^(event|show|comments|context|status|done|reply|resolve|comment)\b/
 const ME = 'live-markdown-status'
 
 const ZERO: Counts = {
@@ -64,7 +68,15 @@ const MAX_HIDDEN = 3000
 const reveal = atom({ plugin: 'live-markdown-status', key: 'reveal' } as const, false)
 const COMMAND = 'live-markdown-details'
 
-type Notice = { kind: keyof Counts | null; file: string | null; id: string | null }
+type Notice = { kind: keyof Counts; file: string; id: string; cli: string }
+
+/**
+ * Whether a path names a file plainly: no empty part (past a leading /), no
+ * part that is a hidden folder or file (.ssh, .claude, ..) or starts with -.
+ */
+function isPlain(path: string): boolean {
+  return !path.split('/').some((part, i) => (part === '' && i > 0) || part.startsWith('.') || part.startsWith('-'))
+}
 
 const KINDS: [RegExp, keyof Counts][] = [
   [/^New comment on (.+?) \(/, 'comments'],
@@ -78,10 +90,12 @@ const KINDS: [RegExp, keyof Counts][] = [
 /**
  * The notices in an editor message, or none when the text is not one: it
  * must start with the editor's header, and every line after it must be a
- * notice.
+ * notice of a known kind whose Details name the editor's CLI on the
+ * header's port.
  */
 export function parseNotices(text: string): Notice[] {
-  if (!HEADER.test(text)) return []
+  const port = HEADER.exec(text)?.[1]
+  if (!port) return []
   const lines = text
     .replace(HEADER, '')
     .split('\n')
@@ -91,15 +105,45 @@ export function parseNotices(text: string): Notice[] {
   for (const l of lines) {
     const m = NOTICE.exec(l)
     if (!m) return []
-    const [, summary, id] = m
+    const [, summary, cli, id] = m
     const known = KINDS.map(([re, kind]) => ({ kind, m: re.exec(summary!) })).find((k) => k.m)
-    notices.push({ kind: known?.kind ?? null, file: known?.m?.[1] ?? null, id: id ?? null })
+    const c = CLI.exec(cli!)
+    // The CLI may live under a hidden folder (an editor run from a
+    // .claude/worktrees checkout), but no part of its path climbs or is a flag.
+    const isCli = !!c && !c[2]!.split('/').some((part) => part === '..' || part.startsWith('-'))
+    if (!known || !isCli || (c![1] ?? '3070') !== port) return []
+    notices.push({ kind: known.kind, file: known.m![1]!, id: id!, cli: cli! })
   }
   return notices
 }
 
-/** Whether a tool call only works on the run's docs, so it may fold away. */
-export function isDocWork(tool: string, input: { command?: unknown; file_path?: unknown }, files: string[]): boolean {
+/** What a run knows of its docs: their names, the CLI, and pinned paths. */
+export type Docs = { files: string[]; clis?: string[]; paths?: Record<string, string> }
+
+/**
+ * The run's doc a path is, if any. The editor names a doc by its path in its
+ * repo ("docs/plan.md", "other-repo/notes.md"), "~/..." or an absolute
+ * path, so a name can match more than one file: the first file Claude reads
+ * or edits under a name is pinned to it, and only that file counts after.
+ * Only a plain Markdown path counts, never one under a hidden folder.
+ */
+export function docOf(path: string, docs: Docs): string | null {
+  if (!path.startsWith('/') || !path.endsWith('.md') || !isPlain(path)) return null
+  for (const f of docs.files) {
+    if (!f.endsWith('.md') || !isPlain(f)) continue
+    const pinned = docs.paths?.[f]
+    const tail = f.startsWith('~/') ? f.slice(1) : `/${f}`
+    if (pinned ? path === pinned : f.startsWith('/') ? path === f : path.endsWith(tail)) return f
+  }
+  return null
+}
+
+/**
+ * Whether a tool call only works on the run's docs, so it may fold away:
+ * the editor's CLI exactly as the notices named it, or Read or Edit of a
+ * doc. A Write, which can make a file anew, always stays in view.
+ */
+export function isDocWork(tool: string, input: { command?: unknown; file_path?: unknown }, docs: Docs): boolean {
   if (tool === 'Bash') {
     const command = String(input.command ?? '')
     // Nothing that runs or writes anything else: no expansion or substitution,
@@ -111,16 +155,13 @@ export function isDocWork(tool: string, input: { command?: unknown; file_path?: 
       .split(/&&|\|\||[;|\n]/)
       .map((p) => p.trim())
       .filter(Boolean)
-    return parts.length > 0 && parts.every((p) => /^(EDITOR_PORT=\d+\s+)?(bun\s+)?\S*cli\.ts\s+(event|show|comments|context|status|done|reply|resolve|comment)\b/.test(p))
+    const clis = docs.clis ?? []
+    return (
+      parts.length > 0 &&
+      parts.every((p) => clis.some((cli) => p.startsWith(`${cli} `) && SUBCOMMAND.test(p.slice(cli.length + 1))))
+    )
   }
-  if (tool === 'Read' || tool === 'Edit' || tool === 'Write') {
-    // Only a Markdown doc, named plainly: a notice is text, so a name in it
-    // that climbs out (..) or reaches a hidden folder (.ssh) counts for
-    // nothing, and no other kind of file is ever folded away.
-    const path = String(input.file_path ?? '')
-    const plain = (f: string) => f.endsWith('.md') && !f.split('/').some((part) => part === '' || part.startsWith('.'))
-    return path.endsWith('.md') && files.some((f) => plain(f) && (path === f || path.endsWith(`/${f}`)))
-  }
+  if (tool === 'Read' || tool === 'Edit') return docOf(String(input.file_path ?? ''), docs) !== null
   return false
 }
 
@@ -173,10 +214,15 @@ export function line(run: Run, isActive: boolean): string {
     .join(' · ')
 }
 
-function bump(run: Run, add: Partial<Counts>, files: string[] = []): Run {
+function bump(run: Run, add: Partial<Counts>, files: string[] = [], clis: string[] = []): Run {
   const counts = { ...run.counts }
   for (const k of Object.keys(add) as (keyof Counts)[]) counts[k] += add[k] ?? 0
-  return { ...run, counts, files: [...new Set([...run.files, ...files])] }
+  return {
+    ...run,
+    counts,
+    files: [...new Set([...run.files, ...files])],
+    clis: [...new Set([...(run.clis ?? []), ...clis])],
+  }
 }
 
 // Notices already counted, so a notice seen twice counts once. Lost on a
@@ -194,13 +240,14 @@ const relaying = new Map<string, 'under way' | 'sent' | 'refused' | 'failed'>()
 let isBusy = false
 
 async function record($: StateDollar, notices: Notice[]): Promise<void> {
-  const fresh = notices.filter((n) => !n.id || !counted.has(n.id))
+  const fresh = notices.filter((n) => !counted.has(n.id))
   if (!fresh.length) return
-  for (const n of fresh) if (n.id) counted.add(n.id)
+  for (const n of fresh) counted.add(n.id)
   const add: Partial<Counts> = {}
-  for (const n of fresh) if (n.kind) add[n.kind] = (add[n.kind] ?? 0) + 1
-  const files = fresh.map((n) => n.file).filter((f): f is string => !!f)
-  const ids = fresh.map((n) => n.id).filter((i): i is string => !!i)
+  for (const n of fresh) add[n.kind] = (add[n.kind] ?? 0) + 1
+  const files = fresh.map((n) => n.file)
+  const clis = fresh.map((n) => n.cli)
+  const ids = fresh.map((n) => n.id)
   await update(
     $,
     runs,
@@ -211,10 +258,17 @@ async function record($: StateDollar, notices: Notice[]): Promise<void> {
         cur = { id: ids[0] ?? `run-${list.length}`, lead: ids, files: [], counts: { ...ZERO } }
         list = [...list, cur].slice(-200)
       }
-      const next = bump(cur, add, files)
+      const next = bump(cur, add, files, clis)
       return { list: list.map((x) => (x.id === next.id ? next : x)), current: next.id }
     }
   )
+}
+
+async function pin($: StateDollar, runId: string, file: string, path: string): Promise<void> {
+  await update($, runs, (r) => ({
+    ...r,
+    list: r.list.map((x) => (x.id === runId ? { ...x, paths: { ...x.paths, [file]: path } } : x)),
+  }))
 }
 
 async function hide($: StateDollar, ids: string[]): Promise<void> {
@@ -328,14 +382,17 @@ export const register: Register = (on) => {
     const t = await read($, turn)
     const r = await read($, runs)
     const run = r.list.find((x) => x.id === r.current)
-    if (t && run && isDocWork(e.tool, e as { command?: unknown; file_path?: unknown }, run.files)) {
+    if (t && run && isDocWork(e.tool, e as { command?: unknown; file_path?: unknown }, run)) {
       await hide($, [e.tool_use_id])
+      const path = e.tool === 'Read' || e.tool === 'Edit' ? e.file_path : ''
+      const f = path ? docOf(path, run) : null
+      if (f && !run.paths?.[f]) await pin($, run.id, f, path)
     }
     // Count Claude's work whenever a run is under way, also when a notice
     // came in during a turn the user started; only hiding is per turn.
     if (t || run) {
       if (e.tool === 'Edit' || e.tool === 'Write') {
-        if (e.file_path.endsWith('.md')) await countClaude($, { claudeEdits: 1 })
+        if (run && docOf(e.file_path, run)) await countClaude($, { claudeEdits: 1 })
       } else if (e.tool === 'Bash') {
         const add: Partial<Counts> = {}
         for (const m of e.command.matchAll(/cli\.ts\s+(reply|done|resolve|comment)\b/g)) {

@@ -20,6 +20,10 @@ export type Run = {
   lead: string[]
   files: string[]
   counts: Counts
+  // The editor CLI as the run's notices named it, and the file each doc
+  // name was first seen as, so only that file counts after.
+  clis?: string[]
+  paths?: Record<string, string>
 }
 
 export type Runs = { list: Run[]; current: string | null }

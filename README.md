@@ -92,7 +92,7 @@ followed by Claude's handling of it. The `live-markdown-status` mod replaces all
 one line above the prompt box, such as "Live Markdown · proposal.md · 2 comments, 1 edit by
 you · Claude: 3 edits, 1 reply". The line clears when you type a prompt. Claude's answer to
 ⌘⇧O, any question Claude asks you, and any tool call beyond the editor's CLI and the doc
-itself (a command, a code change) still show in chat. The mod takes only messages that start
+itself (a command, a code change, a file written anew) still show in chat. The mod takes only messages that start
 exactly with the editor's header and hold nothing but its notices. To see what it folded away,
 press Show details on the status line or run `/live-markdown-details`; do either again to fold
 it back.
