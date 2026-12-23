@@ -85,6 +85,30 @@ When Claude revises text you wrote, it can open the file on the diff from your v
 Other ways to start: "watch the editor" watches every file no session has opened, and
 "address my comments on proposal.md" picks up threads left while no one was watching.
 
+## Optional: one status line instead of notices in chat
+
+Each comment or edit normally shows in your Claude chat as a message from another session,
+followed by Claude's handling of it. The `live-markdown-status` mod replaces all of that with
+one line above the prompt box, such as "Live Markdown · proposal.md · 2 comments, 1 edit by
+you · Claude: 3 edits, 1 reply". The line clears when you type a prompt. Claude's answer to
+⌘⇧O, any question Claude asks you, and any tool call beyond the editor's CLI and the doc
+itself (a command, a code change, a file written anew) still show in chat. The mod takes only messages that start
+exactly with the editor's header and hold nothing but its notices. To see what it folded away,
+press Show details on the status line or run `/live-markdown-details`; do either again to fold
+it back.
+
+Install it from a terminal session's prompt:
+
+```
+/plugin install live-markdown-status --marketplace danfoygel/live-markdown
+```
+
+Answer `y` to add the marketplace, then pick a scope. In the desktop app, click + next to the
+prompt box, then Plugins, Add marketplace with `danfoygel/live-markdown`, then Add plugin.
+
+The mod changes only what the chat shows. Claude still reads each notice as the editor wrote
+it, relayed by the mod.
+
 ## When comments don't arrive
 
 Comments reach Claude through Claude Code's session messaging, so they go to the session that
@@ -116,7 +140,8 @@ bun run check-types
 ```
 
 `bun run dev` starts the server with hot reload. The page is in `web/`, the server in
-`server/`, types shared by both in `shared/`, and the skill in `skills/editor-watch/`.
+`server/`, types shared by both in `shared/`, the skill in `skills/editor-watch/`, and the
+status-line mod in `mod/` (its tests: `claude plugin test mod`).
 
 ## Origin
 
