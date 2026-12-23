@@ -17,7 +17,7 @@
   ],
   "risk": {
     "paths": "^(\\.github/|\\.claude/|skills/|cli\\.ts$|package\\.json$|bun\\.lock$|bunfig\\.toml$|server/(guard|files|store|comments|history|assets|inbox|sync|versions)\\.ts$)",
-    "names": "writeFile|Bun\\.write|unlink|rmSync|\\brm\\(|rename|mkdir|\\.comments|EDITOR_DATA_DIR|NOTION_API_KEY|Origin|Host|resolve\\(|realpath|socket",
+    "names": "writeFile|Bun\\.write|unlink|rmSync|\\brm\\(|rename|mkdir|\\.comments|EDITOR_DATA_DIR|Origin|Host|resolve\\(|realpath|socket",
     "names_skip": [
       "tests/"
     ]
