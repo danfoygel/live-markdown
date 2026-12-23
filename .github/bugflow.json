@@ -1,0 +1,31 @@
+{
+  "app": "Local editor",
+  "code_repo": "danfoygel/local-editor",
+  "bug_label": "bug",
+  "owner": "danfoygel",
+  "owner_name": "Dan",
+  "public": true,
+  "verify": [
+    "bun install --frozen-lockfile   # always first: node_modules is git-ignored",
+    { "run": "bun test", "parallel": true },
+    { "run": "bun run check-types", "parallel": true }
+  ],
+  "checks_after_merge": [
+    "bun install --frozen-lockfile",
+    { "run": "bun test", "parallel": true },
+    { "run": "bun run check-types", "parallel": true }
+  ],
+  "risk": {
+    "paths": "^(\\.github/|\\.claude/|skills/|cli\\.ts$|package\\.json$|bun\\.lock$|bunfig\\.toml$|server/(guard|files|store|comments|history|assets|inbox|sync|versions)\\.ts$)",
+    "names": "writeFile|Bun\\.write|unlink|rmSync|\\brm\\(|rename|mkdir|\\.comments|EDITOR_DATA_DIR|NOTION_API_KEY|Origin|Host|resolve\\(|realpath|socket",
+    "names_skip": [
+      "tests/"
+    ]
+  },
+  "review": { "local": false, "model": "claude-opus-5-5", "effort": "high", "budget_usd": 10 },
+  "fixer": {
+    "large": { "model": "opus", "effort": "high", "budget_usd": 80 },
+    "small": { "model": "sonnet", "effort": "medium", "budget_usd": 20 },
+    "housekeeping": { "model": "sonnet", "effort": "low", "budget_usd": 10 }
+  }
+}
