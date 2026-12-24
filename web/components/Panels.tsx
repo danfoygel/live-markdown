@@ -1,7 +1,7 @@
 // Popovers and drawers: history, the Claude status pill.
 
 import { useEffect, useRef, useState } from "react";
-import type { Commit, Snapshot } from "../../shared/types";
+import type { Commit, Delivery, Snapshot } from "../../shared/types";
 import { commitLabel, commitTitles } from "../lib/commits";
 import { ago } from "./Threads";
 
@@ -63,7 +63,43 @@ export function HistoryPanel(props: {
   );
 }
 
-export function ClaudePill(props: { listening: boolean }) {
+// Claude reads a notice when it gets to it, so a long task delays it. Past this
+// long, the notices may not be arriving at all: Claude Code's inbox format
+// isn't documented, and an upgrade could change it.
+const UNSEEN_WARN_MS = 10 * 60_000;
+const SEEN_SHOWS_MS = 6_000;
+
+/** Re-renders at `at` (ms), if that's still to come. */
+function useRenderAt(at: number | null): void {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (at === null || at <= Date.now()) return;
+    const t = setTimeout(() => tick((n) => n + 1), at - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [at]);
+}
+
+/** "Edit sent", then for a moment "Edit seen", for the user's direct edits. */
+export function EditDelivery(props: { edit: Delivery | null }) {
+  const e = props.edit;
+  const until = e?.seenAt ? Date.parse(e.seenAt) + SEEN_SHOWS_MS : null;
+  useRenderAt(until);
+  if (!e || (until !== null && until <= Date.now())) return null;
+  return (
+    <span
+      className="edit-delivery"
+      title={e.seenAt ? "Claude has read your edit" : "Your edit was sent to Claude, not read yet"}
+    >
+      {e.seenAt ? "Edit seen" : "Edit sent"}
+    </span>
+  );
+}
+
+export function ClaudePill(props: { listening: boolean; unseenSince: string | null }) {
+  const warnAt =
+    props.listening && props.unseenSince ? Date.parse(props.unseenSince) + UNSEEN_WARN_MS : null;
+  useRenderAt(warnAt);
+  const quiet = warnAt !== null && warnAt <= Date.now();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -75,19 +111,30 @@ export function ClaudePill(props: { listening: boolean }) {
     return () => document.removeEventListener("mousedown", onDown, true);
   }, [open]);
   const [copied, setCopied] = useState(false);
-  const prompt = "Watch the editor for my comments (editor-watch skill).";
+  const prompt = quiet
+    ? "Check the editor for my comments, and watch it again (editor-watch skill)."
+    : "Watch the editor for my comments (editor-watch skill).";
   return (
     <div className="pill-wrap" ref={wrap}>
       <button
-        className={`pill ${props.listening ? "on" : "off"}`}
+        className={`pill ${quiet ? "quiet" : props.listening ? "on" : "off"}`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="dot" />
-        {props.listening ? "Claude watching" : "Claude not watching"}
+        {quiet
+          ? "Claude may not be receiving comments"
+          : props.listening
+            ? "Claude watching"
+            : "Claude not watching"}
       </button>
       {open && (
         <div className="popover claude-pop">
-          {props.listening ? (
+          {quiet ? (
+            <p>
+              Claude hasn't read anything sent to it in the last 10 minutes or more. It may be busy
+              with a long task, or the messages may not be reaching it. To check, say in its chat:
+            </p>
+          ) : props.listening ? (
             <p>
               A Claude Code session is watching this file. New comments and replies go to it right
               away, and it edits this file and replies in the thread.

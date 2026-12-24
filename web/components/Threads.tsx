@@ -4,11 +4,14 @@
 // reply box. No status chips, no quoted highlight, no delete or
 // view-changes buttons.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 // Reply boxes grow with their text up to this height, then scroll.
 const COMPOSER_MAX_PX = 220;
-import type { Thread } from "../../shared/types";
+import type { Deliveries, Thread } from "../../shared/types";
+
+/** What's known about each thread's latest notice to Claude (server/events.ts). */
+export const DeliveryContext = createContext<Deliveries["threads"]>({});
 
 export function ago(ts: string): string {
   const s = (Date.now() - new Date(ts).getTime()) / 1000;
@@ -183,6 +186,14 @@ export function ThreadCard(props: {
 }) {
   const t = props.thread;
   const resolved = t.state === "resolved";
+  // Whether Claude has your last message: only while it's waiting on Claude,
+  // and only for a notice sent since you wrote it.
+  const delivery = useContext(DeliveryContext)[t.id];
+  const last = t.messages[t.messages.length - 1];
+  const sent =
+    !resolved && !t.done && last?.author === "you" && delivery && delivery.sentAt >= last.ts
+      ? delivery
+      : null;
   return (
     <div
       className={`thread-card${props.active ? " active" : ""}${resolved ? " resolved" : ""}`}
@@ -239,6 +250,14 @@ export function ThreadCard(props: {
         {t.done && (
           <span className="reaction" title="Claude marked this done">
             ✓ Claude
+          </span>
+        )}
+        {sent && (
+          <span
+            className="delivery"
+            title={sent.seenAt ? "Claude has read this" : "Sent to Claude, not read yet"}
+          >
+            {sent.seenAt ? "Seen" : "Sent"}
           </span>
         )}
       </div>

@@ -10,7 +10,7 @@
 import type { ServerWebSocket } from "bun";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
-import type { Anchor, Author, ServerEvent, Thread } from "../shared/types";
+import type { Anchor, Author, OrphanedComments, ServerEvent, Thread } from "../shared/types";
 import app from "../web/index.html";
 import { IMAGE_TYPES, MAX_ASSET_BYTES, resolveAsset, saveAsset } from "./assets";
 import * as comments from "./comments";
@@ -28,12 +28,12 @@ import {
   urlPath,
 } from "./files";
 import { EditNotifier, formatEditsForClaude } from "./edits";
-import { diffSize, EventLog, notice, preview } from "./events";
+import { diffSize, type EventAbout, EventLog, notice, preview } from "./events";
 import { fileCommits, isDirty } from "./git";
 import * as history from "./history";
 import { originGuard } from "./guard";
 import { socketIdentity, Watchers } from "./inbox";
-import { anchorForQuote } from "./quoteAnchor";
+import { anchorForQuote, quotesFrom, renderedText } from "./quoteAnchor";
 import { DATA_DIR, EDITOR_DIR, PORT } from "./store";
 import { versionText } from "./versions";
 
@@ -80,6 +80,16 @@ function broadcastThreads(path: string): void {
   broadcast({ type: "threads", path, threads: comments.threadsFor(path) });
 }
 
+// The sent and seen marks. Only inbox notices have them: a Monitor gets the
+// full text at once, with nothing to say whether Claude read it.
+function deliveriesFor(path: string) {
+  return events.deliveries(path, watchers.watching(path)[0]?.since);
+}
+
+function broadcastDeliveries(path: string): void {
+  broadcast({ type: "deliveries", path, deliveries: deliveriesFor(path) });
+}
+
 function broadcastThreadsFor(threads: Thread[]): void {
   for (const path of new Set(threads.map((t) => t.path))) broadcastThreads(path);
 }
@@ -97,12 +107,17 @@ function broadcastClaude(): void {
 // With a `summary`, an inbox gets only that and the command for the full text,
 // stored as one event however many sessions are tried. A Monitor still gets
 // the full text: its events show in a tool's output, not as chat cards.
-async function sendToClaude(path: string, text: string, summary?: string): Promise<boolean> {
-  let short: string | undefined;
+async function sendToClaude(
+  path: string,
+  text: string,
+  summary?: string,
+  about?: EventAbout,
+): Promise<boolean> {
+  let eventId: string | undefined;
   const inboxText = () => {
     if (!summary) return text;
-    short ??= notice(summary, events.add(path, text).id, CLI);
-    return short;
+    eventId ??= events.add(path, text, about).id;
+    return notice(summary, eventId, CLI);
   };
   const targets = [
     ...claudes
@@ -116,7 +131,11 @@ async function sendToClaude(path: string, text: string, summary?: string): Promi
       exact: w.file === path,
       since: w.since,
       send: async () => {
-        if (await watchers.send(w, inboxText())) return true;
+        if (await watchers.send(w, inboxText())) {
+          if (eventId) events.sent(eventId);
+          broadcastDeliveries(path);
+          return true;
+        }
         if (watchers.remove(w.socket)) broadcastClaude();
         return false;
       },
@@ -140,7 +159,7 @@ async function deliver(t: Thread): Promise<boolean> {
       ? `New comment on ${display} (${t.id}): ${preview(last.body)}`
       : `New reply on ${display} (${t.id}): ${preview(last.body)}`;
   comments.setState(t.id, "delivered");
-  const ok = await sendToClaude(t.path, text, summary);
+  const ok = await sendToClaude(t.path, text, summary, { thread: t.id });
   if (!ok) {
     const now = comments.getThread(t.id);
     if (now?.state === "delivered" && now.messages.length === messages)
@@ -188,6 +207,7 @@ const edits = new EditNotifier({
       path,
       formatEditsForClaude(parts, displayPath(path), path, CLI),
       `The user edited ${displayPath(path)} directly (${diffSize(parts)})`,
+      { edit: true },
     ),
 });
 
@@ -225,6 +245,8 @@ function openFile(path: string) {
   watch(path, info.hash);
   edits.seen(path, info.text);
   touchRecent(path);
+  // Renamed in git since its comments were made: they move with it.
+  comments.followRename(path);
   const last = history.latestSnapshot(path);
   if (!last || last.hash !== info.hash) {
     history.addSnapshot(
@@ -394,6 +416,33 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (p === "/api/threads" && method === "GET") {
     const path = pathParam(url);
     if (!path) return bad("not a markdown path");
+    return json({ threads: comments.threadsFor(path), deliveries: deliveriesFor(path) });
+  }
+
+  // Comments files that lost their doc, for re-attaching when git can't tell
+  // where the doc went (a plain move). See CommentStore.followRename.
+  if (p === "/api/orphans" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    const found = comments.orphans(path);
+    const text = found.length ? renderedText(readInfo(path).text) : "";
+    const orphans: OrphanedComments[] = found.map((o) => ({
+      path: o.path,
+      threads: o.threads.length,
+      matches: o.threads.some((t) => quotesFrom(text, t.anchor)),
+    }));
+    return json({ orphans });
+  }
+
+  if (p === "/api/orphans/attach" && method === "POST") {
+    const b = await body<{ path: string; from: string }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path || !existsSync(path)) return bad("no such markdown file", 404);
+    if (!comments.attach(path, String(b.from ?? "")))
+      return bad(`no comments left behind by ${b.from}`, 404);
+    // Comments nobody had picked up go to the session watching this file.
+    if (watched(path)) await deliverAll(pendingThreads(path));
+    broadcastThreads(path);
     return json({ threads: comments.threadsFor(path) });
   }
 
@@ -423,6 +472,7 @@ async function api(req: Request, url: URL): Promise<Response> {
   const eventMatch = p.match(/^\/api\/events\/(ev_\w+)$/);
   if (eventMatch && method === "GET") {
     const ev = events.get(eventMatch[1]);
+    if (ev && events.seen(ev.id)) broadcastDeliveries(ev.path);
     return ev ? json(ev) : bad(`no event ${eventMatch[1]} (only the latest 200 are kept)`, 404);
   }
 
@@ -455,6 +505,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     const [, id, action] = threadMatch;
     const existing = comments.getThread(id);
     if (!existing) return bad(`no thread ${id}`, 404);
+    // Browsers send Origin with a POST, so one without it is Claude's CLI.
+    if (method === "POST" && !req.headers.get("origin") && events.seenThread(id))
+      broadcastDeliveries(existing.path);
     if (method === "DELETE" && !action) {
       comments.deleteThread(id);
       broadcastThreads(existing.path);
@@ -489,6 +542,7 @@ async function api(req: Request, url: URL): Promise<Response> {
           existing.path,
           comments.formatReactionForClaude(r.thread, r.message, display, CLI),
           `Thumbs-up from the user on your message in ${display} (${id}): ${preview(r.message.body, 60)}`,
+          { thread: id },
         );
       }
       broadcastThreads(existing.path);

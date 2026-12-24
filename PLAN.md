@@ -147,9 +147,10 @@ These steps describe a file with history on.
 - **Reading it on GitHub.** GitHub shows an `.html` file as source, not as a page. It stays
   HTML anyway, for the nicer diffs (decided 2026-12-24). Locally it opens in any browser.
   Private GitHub Pages sites need GitHub Enterprise Cloud and a repo owned by an
-  organization; otherwise a Pages site is public. A separate project, a Chrome
-  extension that adds a "View Page" button to any HTML file on GitHub, will cover this. The
-  companion file doesn't depend on it.
+  organization; otherwise a Pages site is public. To read one on
+  GitHub, including in a private repo, use the Chrome extension
+  [GitHub Local HTML Preview](https://chromewebstore.google.com/detail/github-local-html-preview/dbabdphgaamgcibbfjaldmhnikccjnih)
+  (Dan confirmed it works, 2026-12-24). Without it, download the file and open it.
 - **Escaping.** Comment and document text is user content inside a `<script>` block, so it
   must be escaped (`<` as `<`) to stop a comment containing `</script>` from breaking
   out of the block.

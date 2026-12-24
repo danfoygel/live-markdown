@@ -24,6 +24,15 @@ function occurrences(text: string, needle: string): number[] {
 }
 
 /**
+ * Whether a comment's quote, with a little of the text around it, is in this
+ * rendered text. The surroundings keep a one-word quote from matching any doc.
+ */
+export function quotesFrom(text: string, a: Anchor): boolean {
+  const quote = a.prefix.slice(-16) + a.exact + a.suffix.slice(0, 16);
+  return quote.trim().length >= 12 && text.includes(quote);
+}
+
+/**
  * The anchor for `quote` in the document. The quote may be rendered text or
  * the markdown source of it (`**bold**` finds "bold"). It must appear exactly
  * once, so a comment can't land on the wrong one of two matches.

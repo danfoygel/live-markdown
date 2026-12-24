@@ -34,6 +34,30 @@ export function fileCommits(absPath: string, limit = 40): Commit[] {
     });
 }
 
+/**
+ * The paths a file had in its repo before git saw it renamed, newest first:
+ * a rename staged but not committed, then those in its history. A plain move
+ * git hasn't been told about isn't one of them.
+ */
+export function earlierPaths(absPath: string): string[] {
+  const root = repoRootOf(absPath);
+  if (!root) return [];
+  const renames = (args: string[]): { from: string; to: string }[] => {
+    const r = Bun.spawnSync(["git", ...args], { cwd: root });
+    if (!r.success) return [];
+    // -z: a status, the old path and the new one, each ending in NUL.
+    const f = r.stdout.toString().split("\0");
+    const out = [];
+    for (let i = 0; i + 2 < f.length; i += 3) out.push({ from: f[i + 1], to: f[i + 2] });
+    return out;
+  };
+  const only = ["-M", "--diff-filter=R", "--name-status", "-z"];
+  const rel = relative(root, absPath);
+  const staged = renames(["diff", "--cached", ...only]).find((x) => x.to === rel)?.from;
+  const past = renames(["log", "--follow", ...only, "--format=", "--", staged ?? rel]);
+  return [...(staged ? [staged] : []), ...past.map((x) => x.from)];
+}
+
 export function showAt(absPath: string, commit: string, relPath?: string): string | null {
   const root = repoRootOf(absPath);
   if (!root || !/^[0-9a-f]{4,40}$|^HEAD(~\d+)?$/.test(commit)) return null;
