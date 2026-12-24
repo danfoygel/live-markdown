@@ -63,8 +63,14 @@ export function HistoryPanel(props: {
   );
 }
 
-export function ClaudePill(props: { listening: boolean }) {
+export function ClaudePill(props: {
+  listening: boolean;
+  /** Whether a session watches every file, so stopping reaches past this one. */
+  all: boolean;
+  onStop: () => Promise<void>;
+}) {
   const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -91,6 +97,8 @@ export function ClaudePill(props: { listening: boolean }) {
             <p>
               A Claude Code session is watching this file. New comments and replies go to it right
               away, and it edits this file and replies in the thread.
+              {props.all &&
+                " A session is watching every file, so stopping ends that for your other files too."}
             </p>
           ) : (
             <p>
@@ -98,19 +106,35 @@ export function ClaudePill(props: { listening: boolean }) {
               Claude Code session in this repo, say:
             </p>
           )}
-          <div className="copy-row">
-            <code>{prompt}</code>
+          {props.listening ? (
             <button
               className="btn small"
+              disabled={stopping}
               onClick={() => {
-                void navigator.clipboard.writeText(prompt);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
+                setStopping(true);
+                void props.onStop().finally(() => {
+                  setStopping(false);
+                  setOpen(false);
+                });
               }}
             >
-              {copied ? "Copied" : "Copy"}
+              Stop watching
             </button>
-          </div>
+          ) : (
+            <div className="copy-row">
+              <code>{prompt}</code>
+              <button
+                className="btn small"
+                onClick={() => {
+                  void navigator.clipboard.writeText(prompt);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

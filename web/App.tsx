@@ -617,6 +617,17 @@ export function App() {
     }
   };
 
+  // Ends the watch only: the Claude session itself keeps running.
+  const stopWatching = async () => {
+    if (!file) return;
+    try {
+      await api("/api/claude/stop", { path: file.path });
+      toast({ text: "Claude stopped watching. New comments wait until a session watches again." });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const cycleDiff = useCallback(() => {
     if (mode === "edit" || mode === "raw") void showDiff("inline");
     else if (mode === "inline") setMode("split");
@@ -1080,7 +1091,7 @@ export function App() {
             <div className="crumb">Live Markdown</div>
           )}
           <span className="spacer" />
-          <ClaudePill listening={listening} />
+          <ClaudePill listening={listening} all={watch.all} onStop={stopWatching} />
           {file && (
             <>
               {openThreads > 0 && (
