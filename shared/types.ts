@@ -61,6 +61,13 @@ export type CommentMessage = {
 
 export type ThreadState = "waiting" | "delivered" | "working" | "replied" | "resolved";
 
+export type PendingEdit = {
+  /** Each edited message, and what it said when Claude last got it */
+  edits: { id: string; was: string }[];
+  /** Nothing but the edits is unsent: the latest message has already gone to Claude */
+  only: boolean;
+};
+
 export type Thread = {
   id: string;
   path: string;
@@ -71,6 +78,8 @@ export type Thread = {
   baseSnapshot?: string;
   /** Claude reacted with a check mark: the request is done, no reply needed */
   done?: boolean;
+  /** The user's edits to their messages that haven't been sent to Claude yet */
+  pendingEdit?: PendingEdit;
   createdAt: string;
   updatedAt: string;
 };

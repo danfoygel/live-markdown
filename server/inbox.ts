@@ -174,6 +174,15 @@ export class Watchers {
     return before - this.list.length;
   }
 
+  /**
+   * Removes every registration that covers a file, all-files ones included, or
+   * with no file only the all-files ones. Returns how many went.
+   */
+  removeWatching(path: string | null): number {
+    const covering = path ? this.watching(path) : this.list.filter((w) => !w.file);
+    return covering.reduce((n, w) => n + this.remove(w.socket, w.file), 0);
+  }
+
   send(w: Watcher, text: string): Promise<boolean> {
     let box = this.outboxes.get(w.socket);
     if (!box) {

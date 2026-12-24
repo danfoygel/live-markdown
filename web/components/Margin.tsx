@@ -202,6 +202,10 @@ export function MarginCards(props: {
               onReact={(messageId, on) =>
                 void api(`/api/threads/${t.id}/react`, { messageId, on }).then(props.onChanged)
               }
+              onEdit={async (messageId, body) => {
+                await api(`/api/threads/${t.id}/edit`, { messageId, body });
+                props.onChanged();
+              }}
             />
           )}
         </div>
