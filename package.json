@@ -21,6 +21,7 @@
     "@tiptap/starter-kit": "^3.31.3",
     "@tiptap/suggestion": "^3.31.3",
     "diff-match-patch": "^1.0.5",
+    "gemoji": "^8.1.0",
     "mdast-util-to-markdown": "^2.1.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",

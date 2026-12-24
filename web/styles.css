@@ -1269,6 +1269,31 @@ kbd {
   color: var(--text-muted);
 }
 
+/* Emojis offered in a comment box (web/components/EmojiMenu.tsx). */
+.emoji-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+.emoji-menu .slash-item {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 8px;
+}
+.emoji-menu .slash-item:hover {
+  background: var(--bg-hover);
+}
+.emoji-char {
+  flex: none;
+  width: 22px;
+  text-align: center;
+}
+.emoji-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The block handle and its menu (web/editor/handle.ts), as in Notion: "+" and
    a grip in the gutter beside the hovered block. */
 .block-handle {

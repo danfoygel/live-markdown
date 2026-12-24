@@ -4,7 +4,16 @@
 // reply box. No status chips, no quoted highlight, no delete or
 // view-changes buttons.
 
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 // Reply boxes grow with their text up to this height, then scroll.
 const COMPOSER_MAX_PX = 220;
@@ -19,6 +28,8 @@ import {
   useHeldThreads,
   useReplyingThreads,
 } from "../lib/drafts";
+import { emojiNamed, emojiQuery, searchEmoji } from "../lib/emoji";
+import { EmojiMenu } from "./EmojiMenu";
 
 /** What's known about each thread's latest notice to Claude (server/events.ts). */
 export const DeliveryContext = createContext<Deliveries["threads"]>({});
@@ -34,7 +45,8 @@ export function ago(ts: string): string {
 
 // A reply box with a small send button inside its bottom-right corner.
 // ↵ sends and ⇧↵ adds a line break (Jesse, 2026-10-05; ⌘↵ still sends too),
-// Esc cancels (for a new comment or an edit).
+// Esc cancels (for a new comment or an edit). Typing ":" and a name offers emojis:
+// while the list is open, ↑↓ move in it, ↵ or Tab picks, and Esc closes only the list.
 function Composer(props: {
   placeholder: string;
   autoFocus?: boolean;
@@ -73,6 +85,31 @@ function Composer(props: {
     el.style.height = `${h}px`;
     el.style.overflowY = el.scrollHeight > COMPOSER_MAX_PX ? "auto" : "hidden";
   }, [value]);
+  // The cursor, or null when text is selected or the box isn't focused.
+  const [caret, setCaret] = useState<number | null>(null);
+  const [picked, setPicked] = useState(0);
+  // Where the ":" that Esc closed the list for is, so typing on doesn't reopen it.
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const menuId = useId();
+  const typed = caret === null ? null : emojiQuery(value, caret);
+  const from = typed?.from ?? null;
+  const query = typed?.query ?? null;
+  const matches = useMemo(() => (query === null ? [] : searchEmoji(query)), [query]);
+  const menuOpen = matches.length > 0 && from !== dismissed;
+  useEffect(() => setPicked(0), [from, query]);
+  useEffect(() => {
+    if (from === null && caret !== null) setDismissed(null);
+  }, [from, caret]);
+  const trackCaret = (el: HTMLTextAreaElement) =>
+    setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
+  // Replaces the ":name" at the cursor. Typed through the browser, so ⌘Z undoes it.
+  const insertEmoji = (text: string) => {
+    const el = ref.current;
+    if (!el || !typed || caret === null) return;
+    el.focus();
+    el.setSelectionRange(typed.from, caret);
+    document.execCommand("insertText", false, text);
+  };
   const submit = async () => {
     if (!value.trim() || sending) return;
     setSending(true);
@@ -94,8 +131,16 @@ function Composer(props: {
         value={value}
         placeholder={props.placeholder}
         rows={1}
-        onChange={(e) => setValue(e.target.value)}
+        aria-autocomplete="list"
+        aria-controls={menuOpen ? menuId : undefined}
+        aria-activedescendant={menuOpen ? `${menuId}-${picked}` : undefined}
+        onChange={(e) => {
+          setValue(e.target.value);
+          trackCaret(e.target);
+        }}
+        onSelect={(e) => trackCaret(e.currentTarget)}
         onBlur={() => {
+          setCaret(null);
           if (!props.cancelIfLeftUnchanged && !threadId) return;
           // Once the focus has landed: switching to another app leaves this box
           // focused, so only a click elsewhere on the page closes it (Jesse,
@@ -108,6 +153,25 @@ function Composer(props: {
           }, 0);
         }}
         onKeyDown={(e) => {
+          const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing;
+          if (menuOpen && plain && !e.shiftKey) {
+            const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+            const pick = e.key === "Enter" || e.key === "Tab";
+            if (step || pick || e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (step) setPicked((picked + step + matches.length) % matches.length);
+              else if (pick) insertEmoji(`${matches[picked]!.emoji} `);
+              else setDismissed(from);
+              return;
+            }
+          }
+          // The second colon of ":tada:" turns the name into its emoji.
+          const closed = e.key === ":" && plain && query ? emojiNamed(query) : undefined;
+          if (closed) {
+            e.preventDefault();
+            insertEmoji(closed);
+          }
           // Skip Enter while an IME is composing, so confirming a candidate
           // doesn't send the comment.
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -127,6 +191,15 @@ function Composer(props: {
       >
         ↑
       </button>
+      {menuOpen && ref.current && (
+        <EmojiMenu
+          id={menuId}
+          anchor={ref.current}
+          items={matches}
+          index={picked}
+          onPick={(item) => insertEmoji(`${item.emoji} `)}
+        />
+      )}
     </div>
   );
 }
