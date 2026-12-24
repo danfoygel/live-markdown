@@ -22,9 +22,9 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Anchor, Author, FileInfo, Thread } from "../../shared/types";
+import { THUMBS_UP, type Anchor, type Author, type FileInfo, type Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
-import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
+import { MarginCards, NEEDS_REPO, ThumbsUpButton, useCommentMargin } from "../components/Margin";
 import { api, onConnection, onServerEvent } from "../lib/api";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
 import { setImageSrcResolver } from "../markdown/schema";
@@ -610,7 +610,14 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     ed.view.dispatch(ed.state.tr.setNodeMarkup(imageSel.pos, undefined, { ...node.attrs, alt }));
   };
 
-  const commentOnSelection = () => {
+  const postComment = async (anchor: Anchor, body: string) => {
+    const r = await api<{ thread: Thread }>("/api/threads", { path: file.path, anchor, body });
+    props.onThreadsChanged();
+    return r.thread;
+  };
+
+  /** Opens the composer on the selection, or with `body`, posts that comment right away. */
+  const commentOnSelection = (body?: string) => {
     const ed = editorRef.current;
     if (!ed) return;
     if (!props.file.repoRoot) {
@@ -639,6 +646,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     // paragraph, heading or bullet line (Jesse, 2026-10-05). Selecting it
     // shows the same highlight a manual selection would.
     if (from === to) {
+      if (body) return; // the second click of a double-click on 👍
       const $from = ed.state.doc.resolve(from);
       if (!$from.parent.isTextblock) return;
       from = $from.start();
@@ -649,6 +657,16 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     const pt = plainText(ed.state.doc);
     const anchor = makeAnchor(pt, posToPlain(pt, from), posToPlain(pt, to));
     if (!anchor.exact.trim()) return;
+    if (body) {
+      // Deselect, which closes the bubble; the new highlight shows it worked.
+      ed.view.dispatch(
+        ed.state.tr.setSelection(TextSelection.near(ed.state.doc.resolve(to), -1)),
+      );
+      postComment(anchor, body).catch((e) =>
+        props.onError(e instanceof Error ? e.message : String(e)),
+      );
+      return;
+    }
     setComposing({ anchor, pos: from });
     setActive(null);
   };
@@ -917,6 +935,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                   >
                     Comment
                   </button>
+                  <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
                 </>
               ) : linkMode ? (
                 <form
@@ -1039,6 +1058,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                   >
                     Comment
                   </button>
+                  <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
                 </>
               )}
             </div>
@@ -1061,14 +1081,9 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
           onCancelNew={() => setComposing(null)}
           onSubmitNew={async (body) => {
             if (!composing) return;
-            const r = await api<{ thread: Thread }>("/api/threads", {
-              path: file.path,
-              anchor: composing.anchor,
-              body,
-            });
+            const t = await postComment(composing.anchor, body);
             setComposing(null);
-            setActive(r.thread.id);
-            props.onThreadsChanged();
+            setActive(t.id);
           }}
         />
       </div>

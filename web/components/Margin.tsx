@@ -8,7 +8,7 @@
 // reply, the reply box opening) trigger a re-layout.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { Thread } from "../../shared/types";
+import { THUMBS_UP, type Thread } from "../../shared/types";
 import { api } from "../lib/api";
 import { CommentMarker, NewCommentCard, ThreadCard } from "./Threads";
 
@@ -18,6 +18,22 @@ import { CommentMarker, NewCommentCard, ThreadCard } from "./Threads";
  */
 /** Shown instead of a new comment on a file outside a git repo (server/comments.ts). */
 export const NEEDS_REPO = "Comments need a git repo, and this file isn't in one.";
+
+/** Beside the Comment button over a selection: posts a 👍 comment in one click. */
+export function ThumbsUpButton(props: { onClick: () => void }) {
+  return (
+    <button
+      title="Comment 👍"
+      aria-label="Comment thumbs-up"
+      onMouseDown={(e) => {
+        e.preventDefault(); // keeps the selection
+        props.onClick();
+      }}
+    >
+      {THUMBS_UP}
+    </button>
+  );
+}
 
 export function useCommentMargin(opts: {
   gridRef: RefObject<HTMLDivElement | null>;

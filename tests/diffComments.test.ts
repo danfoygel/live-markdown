@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
-import type { Thread } from "../shared/types";
+import { THUMBS_UP, type Thread } from "../shared/types";
 import { formatAskForClaude, formatForClaude } from "../server/comments";
 import { findNear, offsetMap } from "../web/diff/textmap";
 import { locate, makeAnchor, makePointAnchor } from "../web/editor/anchor";
@@ -208,6 +208,18 @@ describe("what Claude receives", () => {
     );
     expect(text).toContain('Anchored to: "grow"');
     expect(text).toContain('The selection also covered removed text: "expand"');
+  });
+
+  test("a bare 👍 is agreement or a go-ahead, not an edit request", () => {
+    const t = thread({ exact: "grow", prefix: "and ", suffix: " the", start: 31 });
+    const asComment = (body: string) =>
+      formatForClaude({ ...t, messages: [{ ...t.messages[0], body }] }, "doc.md", "cli");
+    const text = asComment(THUMBS_UP);
+    expect(text).toContain("If the text makes a statement, the user agrees with it");
+    expect(text).toContain("If it proposes an implementation, this is the user's go-ahead");
+    expect(text).toContain(`cli resolve ${t.id}`);
+    expect(text).not.toContain("make any requested edit");
+    expect(asComment("👍 but shorten it")).toContain("make any requested edit");
   });
 
   // ⌘⇧O. The Monitor route clips long events, so the question and the file

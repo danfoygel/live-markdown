@@ -1,5 +1,8 @@
 // Types shared by the server, the web app and the CLI.
 
+/** The comment the 👍 button over a selection posts. */
+export const THUMBS_UP = "👍";
+
 export type Author = "you" | "claude" | "external";
 
 export type FileInfo = {

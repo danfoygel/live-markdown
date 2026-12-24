@@ -22,7 +22,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { Anchor, CommentMessage, Thread, ThreadState } from "../shared/types";
+import {
+  THUMBS_UP,
+  type Anchor,
+  type CommentMessage,
+  type Thread,
+  type ThreadState,
+} from "../shared/types";
 import { repoRootOf } from "./files";
 import { DATA_DIR, REPO_ROOT, randomId, readJSON } from "./store";
 
@@ -332,6 +338,12 @@ function anchorLines(a: Anchor): string[] {
   return lines;
 }
 
+// A bare 👍 on document text (the button over a selection). What it means
+// depends on the text (Dan, 2026-12-24): agreement with a statement, or the
+// go-ahead for a proposal.
+const thumbsUpComment = (id: string, cli: string) =>
+  `To handle: what this 👍 means depends on the text it's on, so read that in context. If the text makes a statement, the user agrees with it: change nothing, don't reply, and resolve the thread (\`${cli} resolve ${id}\`). If it proposes an implementation, this is the user's go-ahead: do what it proposes now, including work outside the doc such as code changes, with no further question in chat, then reply with what you did (\`${cli} reply ${id} "..."\`) and resolve the thread if that finishes it. Go ahead only with what the marked text covers. If you can't tell which it is, ask in the thread. It doesn't cover anything that leaves this machine (pushing, sending, publishing); ask in chat for those.`;
+
 /** The text a watching Claude session receives for a thread needing a reply. */
 // The Monitor tool truncates long events, so the new message and the
 // instructions come first, and earlier messages are clipped (the full thread
@@ -345,7 +357,9 @@ export function formatForClaude(t: Thread, display: string, cli: string): string
     `${isNew ? "Comment" : "Reply"}: ${clip(last.body, 1500)}`,
     `File: ${t.path}`,
     ...anchorLines(t.anchor),
-    `To handle: make any requested edit directly in the file. If that fully did what was asked, react with \`${cli} done ${t.id}\` (a check mark, no reply). Otherwise, or to answer a question, reply with \`${cli} reply ${t.id} "YOUR REPLY"\`. When you're confident you did what the comment wanted, also resolve it (\`${cli} resolve ${t.id}\`, or \`--resolve\` on the reply). Leave it open after a question, a judgment call, or anything you're unsure of.`,
+    isNew && last.body.trim() === THUMBS_UP
+      ? thumbsUpComment(t.id, cli)
+      : `To handle: make any requested edit directly in the file. If that fully did what was asked, react with \`${cli} done ${t.id}\` (a check mark, no reply). Otherwise, or to answer a question, reply with \`${cli} reply ${t.id} "YOUR REPLY"\`. When you're confident you did what the comment wanted, also resolve it (\`${cli} resolve ${t.id}\`, or \`--resolve\` on the reply). Leave it open after a question, a judgment call, or anything you're unsure of.`,
   ];
   if (!isNew) {
     const earlier = t.messages.slice(0, -1);
