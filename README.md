@@ -85,6 +85,10 @@ When Claude revises text you wrote, it can open the file on the diff from your v
 Other ways to start: "watch the editor" watches every file no session has opened, and
 "address my comments on proposal.md" picks up threads left while no one was watching.
 
+To stop, click "Claude watching" in the top bar, then **Stop watching**, or tell Claude to stop
+watching. The Claude session stays open, and new comments wait until a session watches again.
+The button also ends a watch on every file, if a session has one.
+
 ## Optional: one status line instead of notices in chat
 
 Each comment or edit normally shows in your Claude chat as a message from another session,

@@ -54,6 +54,9 @@ When the file holds your revision of text the user already wrote, open it on the
 their version: write their text to the file, `open` it, wait two seconds for the editor to
 snapshot it, then write your version. ⌘⇧C in the editor then shows your changes.
 
+The user can end the watch with "Stop watching" in the editor. You aren't told, but `status`
+shows it. Don't start it again on your own: only when they ask, or have you open a file.
+
 ## Handling a comment
 
 A comment arrives as a message that starts exactly `[Live Markdown at localhost:<port>]`,
