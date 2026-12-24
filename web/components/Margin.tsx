@@ -159,7 +159,17 @@ export function MarginCards(props: {
   onChanged: () => void;
   onSubmitNew: (body: string) => Promise<void>;
   onCancelNew: () => void;
+  onError: (text: string) => void;
 }) {
+  // Shows a failure, and passes it on so a reply box keeps its text.
+  const reported = async (p: Promise<void>) => {
+    try {
+      await p;
+    } catch (e) {
+      props.onError(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
   const act = async (t: Thread, action: "reply" | "resolve" | "reopen", body?: string) => {
     await threadAction(t, action, body);
     props.onChanged();
@@ -181,8 +191,8 @@ export function MarginCards(props: {
               thread={t}
               active={props.active === t.id}
               onActivate={() => props.onActivate(t.id)}
-              onReply={(b) => void act(t, "reply", b)}
-              onResolve={(r) => void act(t, r ? "resolve" : "reopen")}
+              onReply={(b) => reported(act(t, "reply", b))}
+              onResolve={(r) => void reported(act(t, r ? "resolve" : "reopen")).catch(() => {})}
               onReact={(messageId, on) =>
                 void api(`/api/threads/${t.id}/react`, { messageId, on }).then(props.onChanged)
               }
@@ -199,7 +209,7 @@ export function MarginCards(props: {
           <NewCommentCard
             listening={props.listening}
             onCancel={props.onCancelNew}
-            onSubmit={(body) => void props.onSubmitNew(body)}
+            onSubmit={(body) => reported(props.onSubmitNew(body))}
           />
         </div>
       )}

@@ -1494,6 +1494,12 @@ kbd {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* On a thread resolved while a reply to it was being typed. */
+.unsent-note {
+  margin-top: 8px;
+  color: var(--amber);
+  font-size: 12.5px;
+}
 /* Reply box with a small send button inside its bottom-right corner. */
 .composer {
   position: relative;

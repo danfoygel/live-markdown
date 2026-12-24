@@ -26,6 +26,7 @@ import type { Anchor, Author, FileInfo, Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
 import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
 import { api, onConnection, onServerEvent } from "../lib/api";
+import { useHeldThreads } from "../lib/drafts";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
 import { setImageSrcResolver } from "../markdown/schema";
 import { imageFiles, imageSrcResolver, insertImages } from "./images";
@@ -191,6 +192,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
 
   const [composing, setComposing] = useState<{ anchor: Anchor; pos: number } | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const held = useHeldThreads();
   const [positions, setPositions] = useState<Map<string, number>>(new Map());
   // Threads whose quoted text is gone, pinned where it was (anchor.ts `lost`).
   const [lost, setLost] = useState<Set<string>>(new Set());
@@ -544,7 +546,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       const pos = new Map<string, number>();
       const gone = new Set<string>();
       for (const th of props.threads) {
-        if (th.state === "resolved" && !props.showResolved) continue;
+        if (th.state === "resolved" && !props.showResolved && !held.has(th.id)) continue;
         const loc = locate(pt, th.anchor);
         if (!loc) continue;
         if (loc.from === loc.to) {
@@ -598,7 +600,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       setLost(gone);
     }, 80);
     return () => clearTimeout(t);
-  }, [editor, props.threads, props.showResolved, active, composing, docVersion]);
+  }, [editor, props.threads, props.showResolved, held, active, composing, docVersion]);
 
   const applyCaption = () => {
     const ed = editorRef.current;
@@ -866,7 +868,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       lost.has(t.id) ? { ...t, anchor: { ...t.anchor, exact: "", removed: t.anchor.exact } } : t,
     );
   const detached = props.threads.filter(
-    (t) => !positions.has(t.id) && (t.state !== "resolved" || props.showResolved),
+    (t) => !positions.has(t.id) && (t.state !== "resolved" || props.showResolved || held.has(t.id)),
   );
 
   return (
@@ -1059,6 +1061,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
           }}
           onChanged={props.onThreadsChanged}
           onCancelNew={() => setComposing(null)}
+          onError={props.onError}
           onSubmitNew={async (body) => {
             if (!composing) return;
             const r = await api<{ thread: Thread }>("/api/threads", {
