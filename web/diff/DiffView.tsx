@@ -29,11 +29,11 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import type { Anchor, Thread } from "../../shared/types";
+import { THUMBS_UP, type Anchor, type Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
 import { domMatches, paintMatches } from "../lib/domFind";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
-import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
+import { MarginCards, NEEDS_REPO, ThumbsUpButton, useCommentMargin } from "../components/Margin";
 import { locate, makeAnchor, makePointAnchor } from "../editor/anchor";
 import type { BlockEdit } from "../editor/blockEdit";
 import type { PlainText } from "../editor/plaintext";
@@ -699,7 +699,28 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
     return onOldSide(c);
   };
 
-  const commentOnSelection = () => {
+  const postComment = async (anchor: Anchor, body: string) => {
+    if (!review) return null;
+    const r = await api<{ thread: Thread }>("/api/threads", { path: review.path, anchor, body });
+    review.onThreadsChanged();
+    return r.thread;
+  };
+
+  // Opens the composer on `anchor`, or with `body`, posts that comment right
+  // away and deselects, which closes the bubble.
+  const startComment = (anchor: Anchor, body?: string) => {
+    if (body) {
+      window.getSelection()?.removeAllRanges();
+      postComment(anchor, body).catch((e) =>
+        review?.onError(e instanceof Error ? e.message : String(e)),
+      );
+      return;
+    }
+    setComposing(anchor);
+    setActive(null);
+  };
+
+  const commentOnSelection = (body?: string) => {
     if (review && !review.canComment) {
       review.onError(NEEDS_REPO);
       return;
@@ -713,10 +734,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
       const r = be.range();
       be.finish();
       const anchor = e.edit.anchor(r.from, r.to);
-      if (anchor?.exact.trim()) {
-        setComposing(anchor);
-        setActive(null);
-      }
+      if (anchor?.exact.trim()) startComment(anchor, body);
       return;
     }
     const root = diffRef.current;
@@ -726,6 +744,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
     let range = sel.getRangeAt(0);
     if (!root.contains(range.commonAncestorContainer)) return;
     if (range.collapsed) {
+      if (body) return; // the second click of a double-click on 👍
       // Nothing selected: the whole block the cursor is in.
       const c = range.startContainer;
       const el = (c.nodeType === Node.ELEMENT_NODE ? (c as Element) : c.parentElement)?.closest(
@@ -747,8 +766,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
         );
       return;
     }
-    setComposing(anchor);
-    setActive(null);
+    startComment(anchor, body);
   };
 
   useImperativeHandle(ref, () => ({
@@ -1008,14 +1026,9 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
           onError={review.onError}
           onSubmitNew={async (body) => {
             if (!composing) return;
-            const r = await api<{ thread: Thread }>("/api/threads", {
-              path: review.path,
-              anchor: composing,
-              body,
-            });
+            const t = await postComment(composing, body);
             setComposing(null);
-            setActive(r.thread.id);
-            review.onThreadsChanged();
+            if (t) setActive(t.id);
           }}
         />
       </div>
@@ -1030,6 +1043,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
           >
             Comment
           </button>
+          <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
         </div>
       )}
     </div>
