@@ -61,6 +61,7 @@ watching". Then:
   and resolves the thread. If it has a question, or did something other than what you asked,
   it replies.
 - **Reply to keep going.** Replies in a thread reach Claude the same way.
+- **Add emojis by name.** Type `:` and a name in a comment (`:tada`), and pick from the list.
 - **Edit what you wrote.** Point at one of your comments and click the pencil. Claude gets the
   new text along with the old, so it can adjust what it already did.
 - **Thumbs-up is a go-ahead.** Claude only edits the doc on its own. For work outside it, like
