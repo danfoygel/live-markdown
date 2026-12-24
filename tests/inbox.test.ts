@@ -125,6 +125,24 @@ test("a file's own watchers come before all-files ones, newest first in each", a
   expect(ws.all().map((w) => w.socket)).toEqual([a.path]);
 });
 
+test("stopping a file's watches ends its own and all-files ones, and no other file's", async () => {
+  const a = await inbox("a.sock");
+  const b = await inbox("b.sock");
+  const store = join(dir, "watchers.json");
+  const w = new Watchers(store);
+  w.add(watcher(a.path, { file: "/x/one.md" }));
+  w.add(watcher(a.path, { file: "/x/two.md" }));
+  w.add(watcher(b.path));
+  expect(w.removeWatching("/x/one.md")).toBe(2);
+  expect(w.watching("/x/one.md")).toEqual([]);
+  expect(new Watchers(store).all().map((x) => [x.socket, x.file])).toEqual([[a.path, "/x/two.md"]]);
+  expect(w.removeWatching("/x/one.md")).toBe(0);
+  // With no file, only all-files watches go.
+  w.add(watcher(b.path));
+  expect(w.removeWatching(null)).toBe(1);
+  expect(w.all().map((x) => x.file)).toEqual(["/x/two.md"]);
+});
+
 test("registrations survive a server restart, and dead ones are pruned", async () => {
   const live = await inbox("live.sock");
   const gone = await inbox("gone.sock");

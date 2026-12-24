@@ -8,7 +8,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 
 // Reply boxes grow with their text up to this height, then scroll.
 const COMPOSER_MAX_PX = 220;
-import type { Thread } from "../../shared/types";
+import type { CommentMessage, Thread } from "../../shared/types";
 import { emojiNamed, emojiQuery, searchEmoji } from "../lib/emoji";
 import { EmojiMenu } from "./EmojiMenu";
 
@@ -23,20 +23,26 @@ export function ago(ts: string): string {
 
 // A reply box with a small send button inside its bottom-right corner.
 // ↵ sends and ⇧↵ adds a line break (Jesse, 2026-10-05; ⌘↵ still sends too),
-// Esc cancels (for a new comment). Typing ":" and a name offers emojis: while
-// the list is open, ↑↓ move in it, ↵ or Tab picks, and Esc closes only the list.
+// Esc cancels (for a new comment or an edit). Typing ":" and a name offers emojis:
+// while the list is open, ↑↓ move in it, ↵ or Tab picks, and Esc closes only the list.
 function Composer(props: {
   placeholder: string;
   autoFocus?: boolean;
+  /** The text to start from, when editing a message. It stays in the box after sending. */
+  initial?: string;
   onSubmit: (body: string) => void;
   onCancel?: () => void;
-  /** Cancel when focus moves elsewhere on the page with nothing typed (a new comment) */
-  cancelIfLeftEmpty?: boolean;
+  /** Cancel when focus moves elsewhere on the page with nothing changed (a new comment, an edit) */
+  cancelIfLeftUnchanged?: boolean;
 }) {
-  const [value, setValue] = useState("");
+  const initial = props.initial ?? "";
+  const [value, setValue] = useState(initial);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (props.autoFocus) ref.current?.focus();
+    const el = ref.current;
+    if (!props.autoFocus || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
   }, [props.autoFocus]);
   // Auto-grow: measure the text's full height on every change.
   useLayoutEffect(() => {
@@ -75,7 +81,7 @@ function Composer(props: {
   const submit = () => {
     if (!value.trim()) return;
     props.onSubmit(value.trim());
-    setValue("");
+    if (props.initial === undefined) setValue("");
   };
   return (
     <div className="composer">
@@ -94,13 +100,13 @@ function Composer(props: {
         onSelect={(e) => trackCaret(e.currentTarget)}
         onBlur={() => {
           setCaret(null);
-          if (!props.cancelIfLeftEmpty) return;
+          if (!props.cancelIfLeftUnchanged) return;
           // Once the focus has landed: switching to another app leaves this box
           // focused, so only a click elsewhere on the page closes it (Jesse,
-          // 2026-10-15). Typed text is never thrown away.
+          // 2026-10-15). Changed text is never thrown away.
           setTimeout(() => {
             const el = ref.current;
-            if (el && document.activeElement !== el && !el.value.trim()) props.onCancel?.();
+            if (el && document.activeElement !== el && el.value.trim() === initial) props.onCancel?.();
           }, 0);
         }}
         onKeyDown={(e) => {
@@ -135,8 +141,8 @@ function Composer(props: {
       />
       <button
         className="send-btn"
-        title="Send (↵)"
-        aria-label="Send"
+        title={props.initial === undefined ? "Send (↵)" : "Save (↵)"}
+        aria-label={props.initial === undefined ? "Send" : "Save"}
         disabled={!value.trim()}
         onClick={submit}
       >
@@ -224,7 +230,7 @@ export function NewCommentCard(props: {
     <div className="thread-card active new">
       <Composer
         autoFocus
-        cancelIfLeftEmpty
+        cancelIfLeftUnchanged
         placeholder={
           props.listening
             ? "Comment, or ask Claude to change this"
@@ -244,9 +250,26 @@ export function ThreadCard(props: {
   onReply: (body: string) => void;
   onResolve: (resolved: boolean) => void;
   onReact?: (messageId: string, on: boolean) => void;
+  /** Saves new text for one of the user's own messages */
+  onEdit?: (messageId: string, body: string) => Promise<void>;
 }) {
   const t = props.thread;
   const resolved = t.state === "resolved";
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editFailed, setEditFailed] = useState(false);
+  const stopEditing = () => {
+    setEditing(null);
+    setEditFailed(false);
+  };
+  // The box stays open, with the text, until the edit is stored.
+  const saveEdit = async (m: CommentMessage, body: string) => {
+    try {
+      if (body !== m.body) await props.onEdit!(m.id, body);
+      stopEditing();
+    } catch {
+      setEditFailed(true);
+    }
+  };
   return (
     <div
       className={`thread-card${props.active ? " active" : ""}${resolved ? " resolved" : ""}`}
@@ -272,6 +295,28 @@ export function ThreadCard(props: {
             <div className="msg-author">
               {m.author === "you" ? <PersonIcon /> : <ClaudeIcon />}
               {m.author === "you" ? "You" : "Claude"}
+              {m.author === "you" && props.onEdit && !resolved && editing !== m.id && (
+                <button
+                  className="edit-btn"
+                  title="Edit"
+                  aria-label="Edit comment"
+                  onClick={() => {
+                    setEditFailed(false);
+                    setEditing(m.id);
+                    if (!props.active) props.onActivate();
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                    <path
+                      d="M10.8 2.7l2.5 2.5M2.5 13.5l.7-3.2 7.9-7.9a1 1 0 0 1 1.4 0l1.1 1.1a1 1 0 0 1 0 1.4l-7.9 7.9z"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              )}
               {i === 0 && (
                 <button
                   className={`resolve-btn${resolved ? " on" : ""}`}
@@ -284,7 +329,21 @@ export function ThreadCard(props: {
                 </button>
               )}
             </div>
-            <div className="msg-body">{m.body}</div>
+            {editing === m.id ? (
+              <>
+                <Composer
+                  autoFocus
+                  cancelIfLeftUnchanged
+                  initial={m.body}
+                  placeholder="Edit comment"
+                  onSubmit={(body) => void saveEdit(m, body)}
+                  onCancel={stopEditing}
+                />
+                {editFailed && <div className="edit-error">Couldn't save. Try again.</div>}
+              </>
+            ) : (
+              <div className="msg-body">{m.body}</div>
+            )}
             {/* A thumbs-up on Claude's message is the user's go-ahead for what it
                 proposed, sent to Claude like a reply. */}
             {m.author === "claude" && props.onReact && (
@@ -306,7 +365,12 @@ export function ThreadCard(props: {
           </span>
         )}
       </div>
-      {props.active && !resolved && <Composer placeholder="Reply" onSubmit={props.onReply} />}
+      {/* Hidden, not removed, during an edit, so a half-typed reply is kept. */}
+      {props.active && !resolved && (
+        <div hidden={editing !== null}>
+          <Composer placeholder="Reply" onSubmit={props.onReply} />
+        </div>
+      )}
     </div>
   );
 }

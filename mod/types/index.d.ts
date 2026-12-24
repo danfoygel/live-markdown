@@ -3,6 +3,7 @@
 export type Counts = {
   comments: number
   replies: number
+  commentEdits: number
   thumbs: number
   userEdits: number
   asks: number
