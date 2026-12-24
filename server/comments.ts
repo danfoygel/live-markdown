@@ -31,6 +31,7 @@ import {
   type ThreadState,
 } from "../shared/types";
 import { repoRootOf } from "./files";
+import { earlierPaths, indexStamp } from "./git";
 import { DATA_DIR, REPO_ROOT, randomId, readJSON } from "./store";
 
 /** The JSON stored for one doc. Threads omit `path`: it's the doc's, and absolute. */
@@ -43,6 +44,13 @@ type StoredFile = {
 
 /** `file` is "" for a doc outside a repo, which has no threads. */
 type Loaded = { doc: string; file: string; threads: Thread[]; mtime: number };
+
+/** A comments file whose doc is gone from the repo: moved, renamed or deleted. */
+export type Orphan = {
+  /** The doc's old path in the repo */
+  path: string;
+  threads: Omit<Thread, "path">[];
+};
 
 const SIDECAR_DIR = ".comments";
 
@@ -88,6 +96,10 @@ function* jsonFiles(dir: string): Generator<string> {
 export class CommentStore {
   private loaded = new Map<string, Loaded>();
   private threadDoc = new Map<string, string>();
+  // Docs git found no orphan for, with what that was based on, so opening one
+  // again doesn't search its history again. A deleted doc's comments stay
+  // orphaned for good, so there's often an orphan to look for.
+  private notRenamed = new Map<string, string>();
   private knownFile: string;
   private known: Set<string>;
 
@@ -174,6 +186,69 @@ export class CommentStore {
       if (dir.endsWith(`${sep}${SIDECAR_DIR}`)) return;
       dir = dirname(dir);
     }
+  }
+
+  /** The comments files in this doc's repo that have lost their doc. */
+  orphans(doc: string): Orphan[] {
+    const root = this.location(doc) && this.rootOf(doc);
+    if (!root) return [];
+    const dir = join(root, SIDECAR_DIR);
+    const out: Orphan[] = [];
+    for (const f of jsonFiles(dir)) {
+      const path = relative(dir, f).replace(/\.json$/, "");
+      if (existsSync(join(root, path))) continue;
+      const threads = readJSON<StoredFile | null>(f, null)?.threads;
+      if (Array.isArray(threads) && threads.length)
+        out.push({ path: path.split(sep).join("/"), threads });
+    }
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /**
+   * Moves an orphaned comments file to this doc, after any threads it already
+   * has. False when `from` isn't one of the doc's orphans.
+   */
+  attach(doc: string, from: string): boolean {
+    const orphan = this.orphans(doc).find((o) => o.path === from);
+    const root = this.rootOf(doc);
+    if (!orphan || !root) return false;
+    const oldFile = join(root, SIDECAR_DIR, `${from}.json`);
+    // Forget the old doc first, so its threads aren't found under both paths.
+    for (const [key, l] of this.loaded) {
+      if (l.file !== oldFile && key !== join(root, from)) continue;
+      for (const t of l.threads) this.threadDoc.delete(t.id);
+      this.loaded.delete(key);
+      this.known.delete(key);
+    }
+    const l = this.load(doc);
+    const have = new Set(l.threads.map((t) => t.id));
+    l.threads.push(
+      ...orphan.threads.filter((t) => !have.has(t.id)).map((t) => ({ ...t, path: doc })),
+    );
+    for (const t of l.threads) this.threadDoc.set(t.id, doc);
+    // The new file is written before the old one goes, so a crash loses nothing.
+    this.persist(l);
+    unlinkSync(oldFile);
+    this.pruneEmptyDirs(dirname(oldFile));
+    return true;
+  }
+
+  /**
+   * For a doc with no comments file: takes over the one git says belonged to
+   * it under an earlier name. Returns that name. The history is searched only
+   * when the repo has an orphan to look for, and once until either changes.
+   */
+  followRename(doc: string, earlier: (doc: string) => string[] = earlierPaths): string | null {
+    const loc = this.location(doc);
+    if (!loc || existsSync(loc.file) || !existsSync(doc)) return null;
+    const orphans = new Set(this.orphans(doc).map((o) => o.path));
+    if (!orphans.size) return null;
+    const basis = JSON.stringify([indexStamp(doc), ...orphans]);
+    if (this.notRenamed.get(doc) === basis) return null;
+    const from = earlier(doc).find((p) => orphans.has(p));
+    if (from && this.attach(doc, from)) return from;
+    this.notRenamed.set(doc, basis);
+    return null;
   }
 
   /** The doc's threads and its loaded record, for changing one. */
@@ -359,6 +434,9 @@ const store = new CommentStore(DATA_DIR, REPO_ROOT);
 
 export const threadsFor = (doc: string) => store.threadsFor(doc);
 export const canComment = (doc: string) => store.canComment(doc);
+export const orphans = (doc: string) => store.orphans(doc);
+export const attach = (doc: string, from: string) => store.attach(doc, from);
+export const followRename = (doc: string) => store.followRename(doc);
 export const allThreads = () => store.allThreads();
 export const getThread = (id: string) => store.getThread(id);
 export const createThread: CommentStore["createThread"] = (...a) => store.createThread(...a);

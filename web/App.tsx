@@ -1,13 +1,20 @@
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Commit, FileInfo, Snapshot, Thread } from "../shared/types";
+import type {
+  Commit,
+  Deliveries,
+  FileInfo,
+  OrphanedComments,
+  Snapshot,
+  Thread,
+} from "../shared/types";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FindBar, type FindRequest, type FindStatus } from "./components/FindBar";
 import { Palette, type PaletteItem } from "./components/Palette";
 import { RawEditor, type RawHandle } from "./components/RawEditor";
 import { WordCount } from "./components/WordCount";
-import { ClaudePill, HistoryPanel } from "./components/Panels";
-import { ago } from "./components/Threads";
+import { ClaudePill, EditDelivery, HistoryPanel } from "./components/Panels";
+import { ago, DeliveryContext } from "./components/Threads";
 import { changeCount, DiffView, type DiffHandle } from "./diff/DiffView";
 import { diffDocs } from "./diff/engine";
 import {
@@ -47,6 +54,8 @@ type History = {
 };
 
 const CLAUDE_ROUND_LABEL = "before Claude's latest edits";
+const NO_DELIVERIES: Deliveries = { threads: {}, edit: null, unseenSince: null };
+type ThreadsReply = { threads: Thread[]; deliveries: Deliveries };
 type FileEntry = { path: string; display: string; dirty?: boolean; at?: string };
 // What the diff compares against. `section` is set when the open file's side
 // shows one section of it (compared with another section, of this file or
@@ -129,6 +138,9 @@ export function App() {
   const [mode, setMode] = useState<Mode>(initialUrl.mode);
   const [saveState, setSaveState] = useState<{ s: SaveState; detail?: string }>({ s: "saved" });
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [deliveries, setDeliveries] = useState<Deliveries>(NO_DELIVERIES);
+  // Comments files whose doc is gone, for a file with no comments of its own.
+  const [orphans, setOrphans] = useState<OrphanedComments[]>([]);
   const [watch, setWatch] = useState<{ all: boolean; files: string[] }>({ all: false, files: [] });
   const [online, setOnline] = useState(true);
   const [showResolved, setShowResolved] = useState(false);
@@ -183,8 +195,9 @@ export function App() {
   const refreshThreads = useCallback(
     async (p = file?.path) => {
       if (!p) return;
-      const r = await api<{ threads: Thread[] }>(`/api/threads?path=${encodeURIComponent(p)}`);
+      const r = await api<ThreadsReply>(`/api/threads?path=${encodeURIComponent(p)}`);
       setThreads(r.threads);
+      setDeliveries(r.deliveries);
     },
     [file?.path],
   );
@@ -240,6 +253,8 @@ export function App() {
     }
     let cancelled = false;
     setLoadError(null);
+    setOrphans([]);
+    setDeliveries(NO_DELIVERIES);
     (async () => {
       try {
         const info = await api<FileInfo>(`/api/file?path=${encodeURIComponent(path)}`);
@@ -248,11 +263,19 @@ export function App() {
         setCurrentText(info.text);
         setRawText(info.text);
         document.title = `${info.display.split("/").pop()} · Live Markdown`;
-        const t = await api<{ threads: Thread[] }>(
+        const t = await api<ThreadsReply>(
           `/api/threads?path=${encodeURIComponent(info.path)}`,
         );
         if (cancelled) return;
         setThreads(t.threads);
+        setDeliveries(t.deliveries);
+        if (!t.threads.length && info.repoRoot) {
+          const o = await api<{ orphans: OrphanedComments[] }>(
+            `/api/orphans?path=${encodeURIComponent(info.path)}`,
+          );
+          if (cancelled) return;
+          setOrphans(o.orphans);
+        }
         void refreshHistory(info.path);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -293,7 +316,12 @@ export function App() {
   useEffect(
     () =>
       onServerEvent((ev) => {
-        if (ev.type === "claude") setWatch({ all: ev.all, files: ev.files });
+        if (ev.type === "claude") {
+          setWatch({ all: ev.all, files: ev.files });
+          // Which notices count as unread depends on who's watching.
+          void refreshThreads();
+        }
+        if (ev.type === "deliveries" && ev.path === file?.path) setDeliveries(ev.deliveries);
         if (ev.type === "threads" && ev.path === file?.path) {
           setThreads((prev) => {
             // Announce new Claude replies, since the thread may be off screen.
@@ -316,8 +344,20 @@ export function App() {
         if (ev.type === "file" && ev.path === file?.path) setCurrentText(ev.text);
         if (ev.type === "file" && ev.path === baselineSource.current) setBaseTick((t) => t + 1);
       }),
-    [file?.path, refreshHistory, toast],
+    [file?.path, refreshHistory, refreshThreads, toast],
   );
+
+  const attachOrphan = async (from: string) => {
+    if (!file) return;
+    try {
+      const r = await api<{ threads: Thread[] }>("/api/orphans/attach", { path: file.path, from });
+      setThreads(r.threads);
+      setOrphans([]);
+      toast({ text: `Attached the comments from ${from}` });
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   // ---- Diff baseline -------------------------------------------------------
   const defaultBaseline = useCallback(
@@ -989,8 +1029,24 @@ export function App() {
         });
       }
     }
+    if (orphans.length) {
+      items.push({
+        id: "attach",
+        label: "Attach comments from a moved or renamed file...",
+        run: () =>
+          setPalette({
+            placeholder: "Attach the comments from which file?",
+            items: orphans.map((o) => ({
+              id: `o-${o.path}`,
+              label: o.path,
+              detail: `${o.threads} comment${o.threads === 1 ? "" : "s"}, file is gone`,
+              run: () => void attachOrphan(o.path),
+            })),
+          }),
+      });
+    }
     return items;
-  }, [history, mode, showDiff, showResolved, file, baseline]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [history, mode, showDiff, showResolved, file, baseline, orphans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fileItems: PaletteItem[] = useMemo(
     () => fileEntries([...files.recent, ...files.repo], null, (f) => openPath(f.path)),
@@ -1000,6 +1056,7 @@ export function App() {
   // ---- Render --------------------------------------------------------------
   // Whether a session watches the open file: one that opened another file doesn't count.
   const listening = watch.all || (!!file && watch.files.includes(file.path));
+  const moved = threads.length ? undefined : orphans.find((o) => o.matches);
   const openThreads = threads.filter((t) => t.state !== "resolved").length;
   const counts = useMemo(
     () =>
@@ -1017,6 +1074,7 @@ export function App() {
       : null;
 
   return (
+    <DeliveryContext value={deliveries.threads}>
     <div className={`app${sidebar ? "" : " no-sidebar"}`}>
       {sidebar && (
         <aside className="sidebar">
@@ -1091,10 +1149,12 @@ export function App() {
             <div className="crumb">Live Markdown</div>
           )}
           <span className="spacer" />
+          {file && <EditDelivery edit={deliveries.edit} />}
           <ClaudePill
             listening={listening}
             all={watch.all}
             fileOpen={!!file}
+            unseenSince={deliveries.unseenSince}
             onStop={stopWatching}
           />
           {file && (
@@ -1241,6 +1301,28 @@ export function App() {
               onClick={() => jumpChange(1)}
             >
               ↓
+            </button>
+          </div>
+        )}
+
+        {/* Only for a likely match: any file with no comments would show it otherwise.
+            The rest are in the commands list. */}
+        {file && moved && (
+          <div className="moved-bar">
+            <span>
+              Was this file <b>{moved.path}</b>? That file is gone, and its comments quote text
+              found here.
+            </span>
+            <button className="btn small" onClick={() => void attachOrphan(moved.path)}>
+              Attach comments
+            </button>
+            <button
+              className="btn ghost small"
+              onClick={() =>
+                setOrphans((os) => os.map((o) => (o === moved ? { ...o, matches: false } : o)))
+              }
+            >
+              Not now
             </button>
           </div>
         )}
@@ -1411,6 +1493,7 @@ export function App() {
         ))}
       </div>
     </div>
+    </DeliveryContext>
   );
 }
 

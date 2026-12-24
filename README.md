@@ -124,6 +124,11 @@ opened or watched the file. If `open` doesn't print a "Watching" line, that sess
 receive them (for example, a Claude Code version without session messaging). Claude will tell you, and
 you can ask it to check for comments (`cli.ts comments`) after you leave one.
 
+The editor shows what became of each message. A comment says "Sent" when it goes to Claude's
+session and "Seen" once Claude reads it, and the top bar does the same for your direct edits.
+If Claude hasn't read anything for 10 minutes, the top bar says it may not be receiving
+comments. It may only be busy, and clicking the warning gives you a line to say in its chat.
+
 `bun ~/Dev/live-markdown/cli.ts status` shows whether the server is up, which sessions are
 watching, and how many comments are waiting.
 
@@ -131,7 +136,10 @@ watching, and how many comments are waiting.
 
 - Everything runs on your machine. The server listens on localhost only.
 - Comment threads are kept in the doc's git repo, in `.comments/<path in repo>.json`, so you
-  can commit them with the doc. A doc outside a git repo can't be commented on.
+  can commit them with the doc. A doc outside a git repo can't be commented on. If you rename
+  a doc with git, its comments follow the next time you open it. After a move git doesn't know
+  about, the editor offers to attach them, or use "Attach comments from a moved or renamed
+  file" in the commands list (⌘K).
 - Version history is kept in `data/` inside this folder, which is gitignored. It holds full
   copies of the documents you open, so treat it like the documents themselves.
   `EDITOR_DATA_DIR` moves it.

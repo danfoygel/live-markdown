@@ -44,3 +44,35 @@ test("diffSize counts added and removed lines across parts", () => {
   );
   expect(diffSize(["@@ line 1 @@\n+ one"])).toBe("+1 -0 line");
 });
+
+test("marks: sent when an inbox takes it, seen when Claude reads it", () => {
+  const log = new EventLog(null);
+  const a = log.add("/a.md", "comment", { thread: "t_1" });
+  expect(log.deliveries("/a.md")).toEqual({ threads: {}, edit: null, unseenSince: null });
+  log.sent(a.id);
+  const sentAt = log.get(a.id)!.sentAt!;
+  expect(log.deliveries("/a.md").threads.t_1).toEqual({ sentAt, seenAt: undefined });
+  expect(log.deliveries("/a.md").unseenSince).toBe(sentAt);
+  expect(log.deliveries("/b.md").unseenSince).toBeNull();
+  expect(log.seen(a.id)).toBe(true);
+  expect(log.seen(a.id)).toBe(false);
+  expect(log.deliveries("/a.md").threads.t_1.seenAt).toBeDefined();
+  expect(log.deliveries("/a.md").unseenSince).toBeNull();
+});
+
+test("reading a later notice, or acting on the thread, shows notices arrive", () => {
+  const log = new EventLog(null);
+  const [a, b, c] = ["t_1", "t_2", "t_3"].map((thread) => log.add("/a.md", "x", { thread }));
+  for (const e of [a, b, c]) log.sent(e.id);
+  log.seen(b.id);
+  expect(log.deliveries("/a.md").unseenSince).toBe(log.get(c.id)!.sentAt!);
+  expect(log.seenThread("t_3")).toBe(true);
+  expect(log.deliveries("/a.md").unseenSince).toBeNull();
+});
+
+test("notices sent to an earlier session don't count as unread", () => {
+  const log = new EventLog(null);
+  log.sent(log.add("/a.md", "edit", { edit: true }).id);
+  expect(log.deliveries("/a.md", Date.now() + 1000).unseenSince).toBeNull();
+  expect(log.deliveries("/a.md").edit).not.toBeNull();
+});

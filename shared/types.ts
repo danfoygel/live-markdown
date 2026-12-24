@@ -84,10 +84,32 @@ export type Thread = {
   updatedAt: string;
 };
 
+/** One notice to Claude: when a session's inbox took it, and when Claude read it. */
+export type Delivery = { sentAt: string; seenAt?: string };
+
+export type Deliveries = {
+  /** The latest notice about each thread, by thread id */
+  threads: Record<string, Delivery>;
+  /** The latest notice about the user's direct edits */
+  edit: Delivery | null;
+  /** Since when notices have gone unread, or null */
+  unseenSince: string | null;
+};
+
+/** A comments file whose doc is gone, offered to a doc that has no comments. */
+export type OrphanedComments = {
+  /** The old doc's path in the repo */
+  path: string;
+  threads: number;
+  /** Some of its comments quote text that is in this doc */
+  matches: boolean;
+};
+
 // Server -> editor websocket messages.
 export type ServerEvent =
   | { type: "file"; path: string; text: string; hash: string; author: Author; snapshot?: string }
   | { type: "threads"; path: string; threads: Thread[] }
+  | { type: "deliveries"; path: string; deliveries: Deliveries }
   // Which files a Claude session watches: `all` when one watches every file.
   | { type: "claude"; all: boolean; files: string[] }
   | { type: "history"; path: string };
