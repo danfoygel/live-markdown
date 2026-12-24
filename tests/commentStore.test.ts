@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CommentStore } from "../server/comments";
+import { CommentStore, formatForClaude } from "../server/comments";
 import type { Anchor } from "../shared/types";
 
 const anchor: Anchor = { exact: "storage", prefix: "durable ", suffix: ".", start: 8 };
@@ -105,6 +105,70 @@ describe("CommentStore", () => {
     expect(JSON.parse(readFileSync(file, "utf8")).threads[0].messages[0].reaction).toBe("up");
     expect(s.react(t.id, m, false)?.message.reaction).toBeUndefined();
     expect(s.react(t.id, "m_missing", true)).toBeUndefined();
+  });
+
+  describe("editing the user's messages", () => {
+    const doc = () => join(repo, "docs", "PLAN.md");
+    const text = (s: CommentStore, id: string) => formatForClaude(s.getThread(id)!, "PLAN.md", "cli");
+
+    test("a comment Claude never got is just sent as it now reads", () => {
+      const s = make();
+      const t = s.createThread(doc(), anchor, "do tht");
+      expect(s.editMessage(t.id, t.messages[0].id, "do that")?.changed).toBe(true);
+      expect(make().getThread(t.id)?.messages[0].body).toBe("do that");
+      expect(text(s, t.id)).toContain("New comment");
+      expect(text(s, t.id)).not.toContain("tht");
+    });
+
+    test("one Claude got waits again, and is sent with what it said before", () => {
+      const s = make();
+      const t = s.createThread(doc(), anchor, "cut it");
+      s.setState(t.id, "delivered");
+      s.markDone(t.id);
+      s.editMessage(t.id, t.messages[0].id, "shorten it");
+      s.editMessage(t.id, t.messages[0].id, "halve it"); // still unsent
+      expect(s.getThread(t.id)).toMatchObject({ state: "waiting", done: false });
+      const sent = text(make(), t.id); // survives a restart
+      expect(sent).toContain("Edited comment");
+      expect(sent).toContain("It now says: halve it");
+      expect(sent).toContain("It said before: cut it");
+      s.setState(t.id, "delivered");
+      expect(s.getThread(t.id)?.pendingEdit).toBeUndefined();
+    });
+
+    test("a new reply goes first, with an unsent edit of an earlier comment noted", () => {
+      const s = make();
+      const t = s.createThread(doc(), anchor, "cut it");
+      s.addMessage(t.id, "claude", "Done.");
+      s.editMessage(t.id, t.messages[0].id, "shorten it");
+      s.addMessage(t.id, "you", "and the title");
+      const sent = text(s, t.id);
+      expect(sent).toContain("New reply");
+      expect(sent).toContain("Reply: and the title");
+      expect(sent).toContain('edited an earlier comment: "shorten it" (it said: "cut it")');
+    });
+
+    test("a failed send keeps the edits for next time", () => {
+      const s = make();
+      const t = s.createThread(doc(), anchor, "one");
+      s.setState(t.id, "delivered");
+      s.editMessage(t.id, t.messages[0].id, "two");
+      const pending = s.getThread(t.id)!.pendingEdit;
+      s.setState(t.id, "delivered");
+      s.undelivered(t.id, pending);
+      expect(s.getThread(t.id)?.state).toBe("waiting");
+      expect(text(s, t.id)).toContain("It said before: one");
+    });
+
+    test("the same text changes nothing, and Claude's messages can't be edited", () => {
+      const s = make();
+      const t = s.createThread(doc(), anchor, "q");
+      s.addMessage(t.id, "claude", "a");
+      expect(s.editMessage(t.id, t.messages[0].id, "q")?.changed).toBe(false);
+      expect(s.getThread(t.id)?.state).toBe("replied");
+      expect(s.editMessage(t.id, t.messages[1].id, "b")).toBeUndefined();
+      expect(s.editMessage(t.id, "m_missing", "b")).toBeUndefined();
+    });
   });
 
   test("a doc outside any repo can't be commented on", () => {
