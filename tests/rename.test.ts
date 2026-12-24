@@ -81,6 +81,19 @@ describe("a rename git knows about", () => {
   });
 });
 
+test("a search that found nothing isn't repeated until git's index changes", () => {
+  const s = make();
+  s.createThread(at("docs/old é.md"), anchor, "q");
+  renameSync(at("docs/old é.md"), at("new.md"));
+  let searches = 0;
+  const look = () => s.followRename(at("new.md"), (d) => (searches++, earlierPaths(d)));
+  look();
+  look();
+  expect(searches).toBe(1);
+  git("add", "-A");
+  expect(look()).toBe("docs/old é.md");
+});
+
 describe("a plain move", () => {
   test("isn't followed, but is listed and can be attached", () => {
     const s = make();

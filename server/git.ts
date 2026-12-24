@@ -1,6 +1,7 @@
 // Git history for one file (following renames).
 
-import { relative } from "node:path";
+import { statSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import type { Commit } from "../shared/types";
 import { repoRootOf } from "./files";
 
@@ -32,6 +33,29 @@ export function fileCommits(absPath: string, limit = 40): Commit[] {
       const path = rest.map((l) => l.trim()).find(Boolean) ?? rel;
       return { hash, short, subject, when, author, path };
     });
+}
+
+const indexFiles = new Map<string, string>();
+
+/**
+ * Changes whenever git's index is written, which staging, committing, pulling
+ * and switching branches all do: while it's the same, so are git's renames.
+ */
+export function indexStamp(absPath: string): number {
+  const root = repoRootOf(absPath);
+  if (!root) return 0;
+  let file = indexFiles.get(root);
+  if (!file) {
+    const r = Bun.spawnSync(["git", "rev-parse", "--git-path", "index"], { cwd: root });
+    if (!r.success) return 0;
+    file = resolve(root, r.stdout.toString().trim());
+    indexFiles.set(root, file);
+  }
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
 }
 
 /**

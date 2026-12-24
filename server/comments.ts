@@ -31,7 +31,7 @@ import {
   type ThreadState,
 } from "../shared/types";
 import { repoRootOf } from "./files";
-import { earlierPaths } from "./git";
+import { earlierPaths, indexStamp } from "./git";
 import { DATA_DIR, REPO_ROOT, randomId, readJSON } from "./store";
 
 /** The JSON stored for one doc. Threads omit `path`: it's the doc's, and absolute. */
@@ -96,6 +96,10 @@ function* jsonFiles(dir: string): Generator<string> {
 export class CommentStore {
   private loaded = new Map<string, Loaded>();
   private threadDoc = new Map<string, string>();
+  // Docs git found no orphan for, with what that was based on, so opening one
+  // again doesn't search its history again. A deleted doc's comments stay
+  // orphaned for good, so there's often an orphan to look for.
+  private notRenamed = new Map<string, string>();
   private knownFile: string;
   private known: Set<string>;
 
@@ -231,16 +235,20 @@ export class CommentStore {
 
   /**
    * For a doc with no comments file: takes over the one git says belonged to
-   * it under an earlier name. Returns that name. Git runs only when the repo
-   * has an orphan to look for.
+   * it under an earlier name. Returns that name. The history is searched only
+   * when the repo has an orphan to look for, and once until either changes.
    */
   followRename(doc: string, earlier: (doc: string) => string[] = earlierPaths): string | null {
     const loc = this.location(doc);
     if (!loc || existsSync(loc.file) || !existsSync(doc)) return null;
     const orphans = new Set(this.orphans(doc).map((o) => o.path));
     if (!orphans.size) return null;
+    const basis = JSON.stringify([indexStamp(doc), ...orphans]);
+    if (this.notRenamed.get(doc) === basis) return null;
     const from = earlier(doc).find((p) => orphans.has(p));
-    return from && this.attach(doc, from) ? from : null;
+    if (from && this.attach(doc, from)) return from;
+    this.notRenamed.set(doc, basis);
+    return null;
   }
 
   /** The doc's threads and its loaded record, for changing one. */
