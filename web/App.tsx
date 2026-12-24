@@ -618,10 +618,10 @@ export function App() {
   };
 
   // Ends the watch only: the Claude session itself keeps running.
+  // With no file open, it ends the all-files watch the pill is showing.
   const stopWatching = async () => {
-    if (!file) return;
     try {
-      await api("/api/claude/stop", { path: file.path });
+      await api("/api/claude/stop", { path: file?.path });
       toast({ text: "Claude stopped watching. New comments wait until a session watches again." });
     } catch (e) {
       fail(e);
@@ -1091,7 +1091,12 @@ export function App() {
             <div className="crumb">Live Markdown</div>
           )}
           <span className="spacer" />
-          <ClaudePill listening={listening} all={watch.all} onStop={stopWatching} />
+          <ClaudePill
+            listening={listening}
+            all={watch.all}
+            fileOpen={!!file}
+            onStop={stopWatching}
+          />
           {file && (
             <>
               {openThreads > 0 && (

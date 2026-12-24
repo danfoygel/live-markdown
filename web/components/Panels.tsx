@@ -67,6 +67,7 @@ export function ClaudePill(props: {
   listening: boolean;
   /** Whether a session watches every file, so stopping reaches past this one. */
   all: boolean;
+  fileOpen: boolean;
   onStop: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -93,7 +94,12 @@ export function ClaudePill(props: {
       </button>
       {open && (
         <div className="popover claude-pop">
-          {props.listening ? (
+          {props.listening && !props.fileOpen ? (
+            <p>
+              A Claude Code session is watching every file. New comments and replies go to it right
+              away, and it edits the file and replies in the thread.
+            </p>
+          ) : props.listening ? (
             <p>
               A Claude Code session is watching this file. New comments and replies go to it right
               away, and it edits this file and replies in the thread.
@@ -102,8 +108,8 @@ export function ClaudePill(props: {
             </p>
           ) : (
             <p>
-              No Claude Code session is watching this file. Comments wait until one does. In any
-              Claude Code session in this repo, say:
+              No Claude Code session is watching {props.fileOpen ? "this file" : "every file"}. Comments
+              wait until one does. In any Claude Code session in this repo, say:
             </p>
           )}
           {props.listening ? (

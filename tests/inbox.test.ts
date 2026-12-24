@@ -137,6 +137,10 @@ test("stopping a file's watches ends its own and all-files ones, and no other fi
   expect(w.watching("/x/one.md")).toEqual([]);
   expect(new Watchers(store).all().map((x) => [x.socket, x.file])).toEqual([[a.path, "/x/two.md"]]);
   expect(w.removeWatching("/x/one.md")).toBe(0);
+  // With no file, only all-files watches go.
+  w.add(watcher(b.path));
+  expect(w.removeWatching(null)).toBe(1);
+  expect(w.all().map((x) => x.file)).toEqual(["/x/two.md"]);
 });
 
 test("registrations survive a server restart, and dead ones are pruned", async () => {

@@ -357,13 +357,13 @@ async function api(req: Request, url: URL): Promise<Response> {
 
   // "Stop watching" in the editor's Claude popover: ends every watch that
   // covers the file, an all-files one included, since a file can't be left out
-  // of one. The sessions themselves keep running. An inbox session isn't told:
+  // of one. With no file open (the home screen), only all-files ones. The sessions themselves keep running. An inbox session isn't told:
   // a message would start a turn in it. A Monitor sees its connection close,
   // so it's told why.
   if (p === "/api/claude/stop" && method === "POST") {
-    const b = await body<{ path: string }>(req);
-    const path = resolvePath(b.path);
-    if (!path) return bad("not a markdown path");
+    const b = await body<{ path?: string }>(req);
+    const path = b.path ? resolvePath(b.path) : null;
+    if (b.path && !path) return bad("not a markdown path");
     const monitors = claudes.filter((c) => !c.data.file || c.data.file === path);
     for (const c of monitors) {
       c.send("[editor] The user stopped this watch from the editor. Don't reconnect unless they ask.");
