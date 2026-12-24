@@ -135,16 +135,17 @@ async function deliver(t: Thread): Promise<boolean> {
   const display = displayPath(t.path);
   const text = comments.formatForClaude(t, display, CLI);
   const last = t.messages[t.messages.length - 1];
-  const summary =
-    t.messages.length === 1
-      ? `New comment on ${display} (${t.id}): ${preview(last.body)}`
-      : `New reply on ${display} (${t.id}): ${preview(last.body)}`;
+  const pending = t.pendingEdit; // cleared by marking it delivered
+  const edited = pending?.only && t.messages.find((m) => m.id === pending.edits.at(-1)?.id);
+  const summary = edited
+    ? `Edited comment on ${display} (${t.id}): ${preview(edited.body)}`
+    : `New ${t.messages.length === 1 ? "comment" : "reply"} on ${display} (${t.id}): ${preview(last.body)}`;
   comments.setState(t.id, "delivered");
   const ok = await sendToClaude(t.path, text, summary);
   if (!ok) {
     const now = comments.getThread(t.id);
     if (now?.state === "delivered" && now.messages.length === messages)
-      comments.setState(t.id, "waiting");
+      comments.undelivered(t.id, pending);
   }
   return ok;
 }
@@ -469,7 +470,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({ thread: t, display: displayPath(path), editorOpen: editors.size > 0 });
   }
 
-  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|state|anchor|done|react))?$/);
+  const threadMatch = p.match(/^\/api\/threads\/(t_\w+)(?:\/(reply|edit|state|anchor|done|react))?$/);
   if (threadMatch) {
     const [, id, action] = threadMatch;
     const existing = comments.getThread(id);
@@ -491,6 +492,20 @@ async function api(req: Request, url: URL): Promise<Response> {
       )!;
       if (author === "you") await deliver(t);
       if (b.resolve) comments.setState(id, "resolved");
+      broadcastThreads(existing.path);
+      return json({ thread: comments.getThread(id) });
+    }
+    // The user rewrites one of their own messages, and Claude gets the new
+    // text. Only from the editor page, like a thumbs-up. The response doesn't
+    // wait for the send, which can be held back by the inbox's gap.
+    if (action === "edit" && method === "POST") {
+      if (!req.headers.get("origin")) return bad("only the editor page can edit a comment", 403);
+      const b = await body<{ messageId: string; body: string }>(req);
+      const text = String(b.body ?? "").trim();
+      if (!text) return bad("body required");
+      const r = comments.editMessage(id, String(b.messageId ?? ""), text);
+      if (!r) return bad(`no message of the user's ${b.messageId} in ${id}`, 404);
+      if (r.changed) void deliver(r.thread).then(() => broadcastThreads(existing.path));
       broadcastThreads(existing.path);
       return json({ thread: comments.getThread(id) });
     }

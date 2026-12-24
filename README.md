@@ -61,6 +61,8 @@ watching". Then:
   and resolves the thread. If it has a question, or did something other than what you asked,
   it replies.
 - **Reply to keep going.** Replies in a thread reach Claude the same way.
+- **Edit what you wrote.** Point at one of your comments and click the pencil. Claude gets the
+  new text along with the old, so it can adjust what it already did.
 - **Thumbs-up is a go-ahead.** Claude only edits the doc on its own. For work outside it, like
   a code change or another file, it proposes the work in the thread. React with a thumbs-up
   to tell it to go ahead. Anything that leaves your machine, like a git push, still needs a

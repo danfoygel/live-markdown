@@ -106,6 +106,17 @@ file (code changes, other files), propose it in the thread first and wait for th
 (see below). Anything that leaves this machine (pushing, sending a message) still needs
 their go-ahead in chat.
 
+## When the user edits a comment
+
+The user can rewrite any of their messages in an open thread. You get a notice, "Edited comment
+on <file> (<thread>)", whose full text has the message as it now reads and what it said before.
+The new text replaces the old:
+
+- If you've already handled the old text and the edit doesn't change what's asked (a typo, say),
+  change nothing and react with `$EDITOR_CLI done <thread>`.
+- Otherwise bring the file in line with the new text, undoing what no longer applies, and finish
+  as you would for a comment.
+
 ## Thumbs-up: the user's go-ahead
 
 The user can react with a thumbs-up to any of your messages in a thread. You get a notice,
