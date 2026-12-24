@@ -22,7 +22,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { Anchor, CommentMessage, Thread, ThreadState } from "../shared/types";
+import {
+  THUMBS_UP,
+  type Anchor,
+  type CommentMessage,
+  type PendingEdit,
+  type Thread,
+  type ThreadState,
+} from "../shared/types";
 import { repoRootOf } from "./files";
 import { earlierPaths } from "./git";
 import { DATA_DIR, REPO_ROOT, randomId, readJSON } from "./store";
@@ -299,10 +306,60 @@ export class CommentStore {
     if (author === "you") {
       t.state = "waiting";
       t.done = false;
+      if (t.pendingEdit) t.pendingEdit.only = false;
       if (baseSnapshot) t.baseSnapshot = baseSnapshot;
     } else {
+      delete t.pendingEdit;
       t.state = "replied";
     }
+    this.persist(l);
+    return t;
+  }
+
+  /**
+   * The user rewrites one of their own messages. The thread waits for Claude
+   * again, with the old text kept until it's sent, unless Claude never got the
+   * message in the first place: then it's simply sent as it now reads.
+   * `changed` is false when the text is the same. Undefined when the message
+   * isn't there or isn't the user's.
+   */
+  editMessage(
+    id: string,
+    messageId: string,
+    body: string,
+  ): { thread: Thread; changed: boolean } | undefined {
+    const f = this.find(id);
+    const m = f?.t.messages.find((x) => x.id === messageId);
+    if (!f || !m || m.author !== "you") return undefined;
+    const { l, t } = f;
+    if (m.body === body) return { thread: t, changed: false };
+    const unsent =
+      t.state === "waiting" && !t.pendingEdit?.only && m === t.messages[t.messages.length - 1];
+    if (!unsent) {
+      t.pendingEdit ??= { edits: [], only: t.state !== "waiting" };
+      if (!t.pendingEdit.edits.some((e) => e.id === m.id))
+        t.pendingEdit.edits.push({ id: m.id, was: m.body });
+    }
+    m.body = body;
+    t.state = "waiting";
+    t.done = false;
+    t.updatedAt = new Date().toISOString();
+    this.persist(l);
+    return { thread: t, changed: true };
+  }
+
+  /** Nobody got a thread marked delivered: it waits again, with the edits that were in it. */
+  undelivered(id: string, sent?: PendingEdit): Thread | undefined {
+    const f = this.find(id);
+    if (!f) return undefined;
+    const { l, t } = f;
+    // Edits made while the send was failing recorded newer text as Claude's.
+    const later = t.pendingEdit;
+    const edits = [...(sent?.edits ?? [])];
+    for (const e of later?.edits ?? []) if (!edits.some((x) => x.id === e.id)) edits.push(e);
+    if (edits.length) t.pendingEdit = { edits, only: !!sent?.only && later?.only !== false };
+    t.state = "waiting";
+    t.updatedAt = new Date().toISOString();
     this.persist(l);
     return t;
   }
@@ -312,6 +369,7 @@ export class CommentStore {
     const f = this.find(id);
     if (!f) return undefined;
     f.t.done = true;
+    delete f.t.pendingEdit;
     if (f.t.state !== "resolved") f.t.state = "replied";
     f.t.updatedAt = new Date().toISOString();
     this.persist(f.l);
@@ -341,6 +399,7 @@ export class CommentStore {
     const f = this.find(id);
     if (!f) return undefined;
     f.t.state = state;
+    if (state !== "waiting") delete f.t.pendingEdit;
     f.t.updatedAt = new Date().toISOString();
     this.persist(f.l);
     return f.t;
@@ -374,6 +433,8 @@ export const allThreads = () => store.allThreads();
 export const getThread = (id: string) => store.getThread(id);
 export const createThread: CommentStore["createThread"] = (...a) => store.createThread(...a);
 export const addMessage: CommentStore["addMessage"] = (...a) => store.addMessage(...a);
+export const editMessage: CommentStore["editMessage"] = (...a) => store.editMessage(...a);
+export const undelivered: CommentStore["undelivered"] = (...a) => store.undelivered(...a);
 export const markDone = (id: string) => store.markDone(id);
 export const react = (id: string, messageId: string, on: boolean) =>
   store.react(id, messageId, on);
@@ -402,6 +463,12 @@ function anchorLines(a: Anchor): string[] {
   return lines;
 }
 
+// A bare 👍 on document text (the button over a selection). What it means
+// depends on the text (Dan, 2026-12-24): agreement with a statement, or the
+// go-ahead for a proposal.
+const thumbsUpComment = (id: string, cli: string) =>
+  `To handle: what this 👍 means depends on the text it's on, so read that in context. If the text makes a statement, the user agrees with it: change nothing, don't reply, and resolve the thread (\`${cli} resolve ${id}\`). If it proposes an implementation, this is the user's go-ahead: do what it proposes now, including work outside the doc such as code changes, with no further question in chat, then reply with what you did (\`${cli} reply ${id} "..."\`) and resolve the thread if that finishes it. Go ahead only with what the marked text covers. If you can't tell which it is, ask in the thread. It doesn't cover anything that leaves this machine (pushing, sending, publishing); ask in chat for those.`;
+
 /** The text a watching Claude session receives for a thread needing a reply. */
 // The Monitor tool truncates long events, so the new message and the
 // instructions come first, and earlier messages are clipped (the full thread
@@ -409,26 +476,61 @@ function anchorLines(a: Anchor): string[] {
 // was cut off before it reached Claude.
 export function formatForClaude(t: Thread, display: string, cli: string): string {
   const last = t.messages[t.messages.length - 1];
+  const edits = (t.pendingEdit?.edits ?? []).flatMap((e) => {
+    const m = t.messages.find((x) => x.id === e.id);
+    return m ? [{ now: m.body, was: e.was, last: m === last }] : [];
+  });
+  if (t.pendingEdit?.only && edits.length) return formatEditForClaude(t, edits, display, cli);
   const isNew = t.messages.length === 1;
   const lines = [
     `[editor] ${isNew ? "New comment" : "New reply"} from the user on ${display} (thread ${t.id})`,
     `${isNew ? "Comment" : "Reply"}: ${clip(last.body, 1500)}`,
+    ...edits
+      .filter((e) => !e.last)
+      .map((e) => `They also edited an earlier comment: "${clip(e.now, 600)}" (it said: "${clip(e.was, 600)}")`),
     `File: ${t.path}`,
     ...anchorLines(t.anchor),
-    `To handle: make any requested edit directly in the file. If that fully did what was asked, react with \`${cli} done ${t.id}\` (a check mark, no reply). Otherwise, or to answer a question, reply with \`${cli} reply ${t.id} "YOUR REPLY"\`. When you're confident you did what the comment wanted, also resolve it (\`${cli} resolve ${t.id}\`, or \`--resolve\` on the reply). Leave it open after a question, a judgment call, or anything you're unsure of.`,
+    isNew && last.body.trim() === THUMBS_UP
+      ? thumbsUpComment(t.id, cli)
+      : `To handle: make any requested edit directly in the file. If that fully did what was asked, react with \`${cli} done ${t.id}\` (a check mark, no reply). Otherwise, or to answer a question, reply with \`${cli} reply ${t.id} "YOUR REPLY"\`. When you're confident you did what the comment wanted, also resolve it (\`${cli} resolve ${t.id}\`, or \`--resolve\` on the reply). Leave it open after a question, a judgment call, or anything you're unsure of.`,
   ];
   if (!isNew) {
     const earlier = t.messages.slice(0, -1);
     lines.push(
       `Earlier in the thread (${earlier.length} message${earlier.length === 1 ? "" : "s"}, clipped; full text: \`${cli} show ${t.id}\`):`,
     );
-    for (const m of earlier.slice(-4)) {
-      lines.push(
-        `  ${m.author === "you" ? "User" : "Claude"}: ${clip(m.body.replace(/\s+/g, " "), 240)}`,
-      );
-    }
+    lines.push(...messageLines(earlier));
   }
   return lines.join("\n");
+}
+
+const messageLines = (messages: CommentMessage[]) =>
+  messages
+    .slice(-4)
+    .map(
+      (m) => `  ${m.author === "you" ? "User" : "Claude"}: ${clip(m.body.replace(/\s+/g, " "), 240)}`,
+    );
+
+// The user changed what they'd already said, and Claude may have acted on it,
+// so it gets the text before and after.
+function formatEditForClaude(
+  t: Thread,
+  edits: { now: string; was: string }[],
+  display: string,
+  cli: string,
+): string {
+  return [
+    `[editor] Edited comment from the user on ${display} (thread ${t.id})`,
+    ...edits.flatMap((e) => [
+      `It now says: ${clip(e.now, 1500)}`,
+      `It said before: ${clip(e.was, 600)}`,
+    ]),
+    `File: ${t.path}`,
+    ...anchorLines(t.anchor),
+    `To handle: the edited text replaces what they said before. If you've already handled the old text and the edit doesn't change what's asked (a typo, say), change nothing and react with \`${cli} done ${t.id}\`. Otherwise bring the file in line with the new text, undoing what no longer applies, then react the same way, or answer with \`${cli} reply ${t.id} "YOUR REPLY"\` if there's something to say. When you're confident you did what the comment wanted, also resolve it (\`${cli} resolve ${t.id}\`, or \`--resolve\` on the reply).`,
+    `The thread as it now reads (clipped; full text: \`${cli} show ${t.id}\`):`,
+    ...messageLines(t.messages),
+  ].join("\n");
 }
 
 /** The text a watching Claude session receives for the user's thumbs-up on its message. */

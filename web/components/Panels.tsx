@@ -95,12 +95,21 @@ export function EditDelivery(props: { edit: Delivery | null }) {
   );
 }
 
-export function ClaudePill(props: { listening: boolean; unseenSince: string | null }) {
+export function ClaudePill(props: {
+  listening: boolean;
+  /** Whether a session watches every file, so stopping reaches past this one. */
+  all: boolean;
+  fileOpen: boolean;
+  /** Since when notices have gone unread (Deliveries) */
+  unseenSince: string | null;
+  onStop: () => Promise<void>;
+}) {
   const warnAt =
     props.listening && props.unseenSince ? Date.parse(props.unseenSince) + UNSEEN_WARN_MS : null;
   useRenderAt(warnAt);
   const quiet = warnAt !== null && warnAt <= Date.now();
   const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -134,30 +143,54 @@ export function ClaudePill(props: { listening: boolean; unseenSince: string | nu
               Claude hasn't read anything sent to it in the last 10 minutes or more. It may be busy
               with a long task, or the messages may not be reaching it. To check, say in its chat:
             </p>
+          ) : props.listening && !props.fileOpen ? (
+            <p>
+              A Claude Code session is watching every file. New comments and replies go to it right
+              away, and it edits the file and replies in the thread.
+            </p>
           ) : props.listening ? (
             <p>
               A Claude Code session is watching this file. New comments and replies go to it right
               away, and it edits this file and replies in the thread.
+              {props.all &&
+                " A session is watching every file, so stopping ends that for your other files too."}
             </p>
           ) : (
             <p>
-              No Claude Code session is watching this file. Comments wait until one does. In any
-              Claude Code session in this repo, say:
+              No Claude Code session is watching {props.fileOpen ? "this file" : "every file"}. Comments
+              wait until one does. In any Claude Code session in this repo, say:
             </p>
           )}
-          <div className="copy-row">
-            <code>{prompt}</code>
+          {(quiet || !props.listening) && (
+            <div className="copy-row">
+              <code>{prompt}</code>
+              <button
+                className="btn small"
+                onClick={() => {
+                  void navigator.clipboard.writeText(prompt);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          )}
+          {props.listening && (
             <button
               className="btn small"
+              disabled={stopping}
               onClick={() => {
-                void navigator.clipboard.writeText(prompt);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
+                setStopping(true);
+                void props.onStop().finally(() => {
+                  setStopping(false);
+                  setOpen(false);
+                });
               }}
             >
-              {copied ? "Copied" : "Copy"}
+              Stop watching
             </button>
-          </div>
+          )}
         </div>
       )}
     </div>

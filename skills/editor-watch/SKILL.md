@@ -54,6 +54,9 @@ When the file holds your revision of text the user already wrote, open it on the
 their version: write their text to the file, `open` it, wait two seconds for the editor to
 snapshot it, then write your version. ⌘⇧C in the editor then shows your changes.
 
+The user can end the watch with "Stop watching" in the editor. You aren't told, but `status`
+shows it. Don't start it again on your own: only when they ask, or have you open a file.
+
 ## Handling a comment
 
 A comment arrives as a message that starts exactly `[Live Markdown at localhost:<port>]`,
@@ -103,6 +106,17 @@ file (code changes, other files), propose it in the thread first and wait for th
 (see below). Anything that leaves this machine (pushing, sending a message) still needs
 their go-ahead in chat.
 
+## When the user edits a comment
+
+The user can rewrite any of their messages in an open thread. You get a notice, "Edited comment
+on <file> (<thread>)", whose full text has the message as it now reads and what it said before.
+The new text replaces the old:
+
+- If you've already handled the old text and the edit doesn't change what's asked (a typo, say),
+  change nothing and react with `$EDITOR_CLI done <thread>`.
+- Otherwise bring the file in line with the new text, undoing what no longer applies, and finish
+  as you would for a comment.
+
 ## Thumbs-up: the user's go-ahead
 
 The user can react with a thumbs-up to any of your messages in a thread. You get a notice,
@@ -114,6 +128,14 @@ go-ahead, so they don't have to switch to chat:
   resolve the thread if that finishes it.
 - If your message proposed nothing, the thumbs-up only means agreement: do nothing.
 - It doesn't cover anything that leaves this machine, or Claude Code's own permission prompts.
+
+The user can also put a 👍 on the document's own text: a new comment that is just "👍". What it
+means depends on the text it's on:
+
+- On a statement, the user agrees with it. Change nothing, don't reply, and resolve the thread.
+- On a proposed implementation, it's the go-ahead for what the marked text covers. Do it as
+  above, then reply with what you did.
+- If you can't tell which, ask in the thread.
 
 So when a comment asks for work outside the doc, reply with a short proposal (what you'd
 change, roughly how big) and end it by inviting a thumbs-up.

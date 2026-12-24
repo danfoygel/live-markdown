@@ -657,6 +657,17 @@ export function App() {
     }
   };
 
+  // Ends the watch only: the Claude session itself keeps running.
+  // With no file open, it ends the all-files watch the pill is showing.
+  const stopWatching = async () => {
+    try {
+      await api("/api/claude/stop", { path: file?.path });
+      toast({ text: "Claude stopped watching. New comments wait until a session watches again." });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const cycleDiff = useCallback(() => {
     if (mode === "edit" || mode === "raw") void showDiff("inline");
     else if (mode === "inline") setMode("split");
@@ -1139,7 +1150,13 @@ export function App() {
           )}
           <span className="spacer" />
           {file && <EditDelivery edit={deliveries.edit} />}
-          <ClaudePill listening={listening} unseenSince={deliveries.unseenSince} />
+          <ClaudePill
+            listening={listening}
+            all={watch.all}
+            fileOpen={!!file}
+            unseenSince={deliveries.unseenSince}
+            onStop={stopWatching}
+          />
           {file && (
             <>
               {openThreads > 0 && (

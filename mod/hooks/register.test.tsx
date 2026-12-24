@@ -96,12 +96,12 @@ test('a run line counts both sides', () => {
     lead: ['ev_a1'],
     files: ['docs/plan.md'],
     counts: {
-      comments: 2, replies: 1, thumbs: 0, userEdits: 1, asks: 0, lost: 0,
+      comments: 2, replies: 1, commentEdits: 1, thumbs: 0, userEdits: 1, asks: 0, lost: 0,
       claudeEdits: 3, claudeReplies: 1, claudeDone: 2, claudeResolved: 0, claudeThreads: 0,
     },
   }
   expect(line(run, false)).toBe(
-    'Live Markdown · plan.md · 2 comments, 1 reply, 1 edit by you · Claude: 3 edits, 1 reply, 2 ✓',
+    'Live Markdown · plan.md · 2 comments, 1 reply, 1 edited comment, 1 edit by you · Claude: 3 edits, 1 reply, 2 ✓',
   )
 })
 

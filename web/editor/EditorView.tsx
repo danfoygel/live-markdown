@@ -22,10 +22,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Anchor, Author, FileInfo, Thread } from "../../shared/types";
+import { THUMBS_UP, type Anchor, type Author, type FileInfo, type Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
-import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
+import { MarginCards, NEEDS_REPO, ThumbsUpButton, useCommentMargin } from "../components/Margin";
 import { api, onConnection, onServerEvent } from "../lib/api";
+import { useHeldThreads } from "../lib/drafts";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
 import { setImageSrcResolver } from "../markdown/schema";
 import { imageFiles, imageSrcResolver, insertImages } from "./images";
@@ -191,6 +192,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
 
   const [composing, setComposing] = useState<{ anchor: Anchor; pos: number } | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const held = useHeldThreads();
   const [positions, setPositions] = useState<Map<string, number>>(new Map());
   // Threads whose quoted text is gone, pinned where it was (anchor.ts `lost`).
   const [lost, setLost] = useState<Set<string>>(new Set());
@@ -544,7 +546,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       const pos = new Map<string, number>();
       const gone = new Set<string>();
       for (const th of props.threads) {
-        if (th.state === "resolved" && !props.showResolved) continue;
+        if (th.state === "resolved" && !props.showResolved && !held.has(th.id)) continue;
         const loc = locate(pt, th.anchor);
         if (!loc) continue;
         if (loc.from === loc.to) {
@@ -598,7 +600,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       setLost(gone);
     }, 80);
     return () => clearTimeout(t);
-  }, [editor, props.threads, props.showResolved, active, composing, docVersion]);
+  }, [editor, props.threads, props.showResolved, held, active, composing, docVersion]);
 
   const applyCaption = () => {
     const ed = editorRef.current;
@@ -610,7 +612,14 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     ed.view.dispatch(ed.state.tr.setNodeMarkup(imageSel.pos, undefined, { ...node.attrs, alt }));
   };
 
-  const commentOnSelection = () => {
+  const postComment = async (anchor: Anchor, body: string) => {
+    const r = await api<{ thread: Thread }>("/api/threads", { path: file.path, anchor, body });
+    props.onThreadsChanged();
+    return r.thread;
+  };
+
+  /** Opens the composer on the selection, or with `body`, posts that comment right away. */
+  const commentOnSelection = (body?: string) => {
     const ed = editorRef.current;
     if (!ed) return;
     if (!props.file.repoRoot) {
@@ -639,6 +648,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     // paragraph, heading or bullet line (Jesse, 2026-10-05). Selecting it
     // shows the same highlight a manual selection would.
     if (from === to) {
+      if (body) return; // the second click of a double-click on 👍
       const $from = ed.state.doc.resolve(from);
       if (!$from.parent.isTextblock) return;
       from = $from.start();
@@ -649,6 +659,16 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     const pt = plainText(ed.state.doc);
     const anchor = makeAnchor(pt, posToPlain(pt, from), posToPlain(pt, to));
     if (!anchor.exact.trim()) return;
+    if (body) {
+      // Deselect, which closes the bubble; the new highlight shows it worked.
+      ed.view.dispatch(
+        ed.state.tr.setSelection(TextSelection.near(ed.state.doc.resolve(to), -1)),
+      );
+      postComment(anchor, body).catch((e) =>
+        props.onError(e instanceof Error ? e.message : String(e)),
+      );
+      return;
+    }
     setComposing({ anchor, pos: from });
     setActive(null);
   };
@@ -866,7 +886,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       lost.has(t.id) ? { ...t, anchor: { ...t.anchor, exact: "", removed: t.anchor.exact } } : t,
     );
   const detached = props.threads.filter(
-    (t) => !positions.has(t.id) && (t.state !== "resolved" || props.showResolved),
+    (t) => !positions.has(t.id) && (t.state !== "resolved" || props.showResolved || held.has(t.id)),
   );
 
   return (
@@ -917,6 +937,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                   >
                     Comment
                   </button>
+                  <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
                 </>
               ) : linkMode ? (
                 <form
@@ -1039,6 +1060,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                   >
                     Comment
                   </button>
+                  <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
                 </>
               )}
             </div>
@@ -1059,16 +1081,12 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
           }}
           onChanged={props.onThreadsChanged}
           onCancelNew={() => setComposing(null)}
+          onError={props.onError}
           onSubmitNew={async (body) => {
             if (!composing) return;
-            const r = await api<{ thread: Thread }>("/api/threads", {
-              path: file.path,
-              anchor: composing.anchor,
-              body,
-            });
+            const t = await postComment(composing.anchor, body);
             setComposing(null);
-            setActive(r.thread.id);
-            props.onThreadsChanged();
+            setActive(t.id);
           }}
         />
       </div>
