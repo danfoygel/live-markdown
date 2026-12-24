@@ -38,6 +38,7 @@ const ME = 'live-markdown-status'
 const ZERO: Counts = {
   comments: 0,
   replies: 0,
+  commentEdits: 0,
   thumbs: 0,
   userEdits: 0,
   asks: 0,
@@ -52,7 +53,7 @@ const ZERO: Counts = {
 const runs = atom(
   { plugin: 'live-markdown-status', key: 'runs' } as const,
   { list: [], current: null } as Runs,
-  { shape: 'runs-1' },
+  { shape: 'runs-2' },
 )
 const turn = atom({ plugin: 'live-markdown-status', key: 'turn' } as const, null as EditorTurn)
 // Rows to draw as nothing: tool_use_ids, message uuids and text keys. One
@@ -81,6 +82,7 @@ function isPlain(path: string): boolean {
 const KINDS: [RegExp, keyof Counts][] = [
   [/^New comment on (.+?) \(/, 'comments'],
   [/^New reply on (.+?) \(/, 'replies'],
+  [/^Edited comment on (.+?) \(/, 'commentEdits'],
   [/^Thumbs-up from the user on your message in (.+?) \(/, 'thumbs'],
   [/^The user edited (.+?) directly/, 'userEdits'],
   [/^The user asked how (.+?) is looking overall/, 'asks'],
@@ -189,6 +191,7 @@ export function line(run: Run, isActive: boolean): string {
   const you = [
     c.comments && plural(c.comments, 'comment'),
     c.replies && plural(c.replies, 'reply', 'replies'),
+    c.commentEdits && plural(c.commentEdits, 'edited comment'),
     c.thumbs && `${c.thumbs} 👍`,
     c.userEdits && plural(c.userEdits, 'edit by you', 'edits by you'),
     c.asks && plural(c.asks, 'overall read'),

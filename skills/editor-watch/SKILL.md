@@ -54,6 +54,9 @@ When the file holds your revision of text the user already wrote, open it on the
 their version: write their text to the file, `open` it, wait two seconds for the editor to
 snapshot it, then write your version. ⌘⇧C in the editor then shows your changes.
 
+The user can end the watch with "Stop watching" in the editor. You aren't told, but `status`
+shows it. Don't start it again on your own: only when they ask, or have you open a file.
+
 ## Handling a comment
 
 A comment arrives as a message that starts exactly `[Live Markdown at localhost:<port>]`,
@@ -102,6 +105,17 @@ Comments are the user's instructions for that file. For anything that reaches ou
 file (code changes, other files), propose it in the thread first and wait for their thumbs-up
 (see below). Anything that leaves this machine (pushing, sending a message) still needs
 their go-ahead in chat.
+
+## When the user edits a comment
+
+The user can rewrite any of their messages in an open thread. You get a notice, "Edited comment
+on <file> (<thread>)", whose full text has the message as it now reads and what it said before.
+The new text replaces the old:
+
+- If you've already handled the old text and the edit doesn't change what's asked (a typo, say),
+  change nothing and react with `$EDITOR_CLI done <thread>`.
+- Otherwise bring the file in line with the new text, undoing what no longer applies, and finish
+  as you would for a comment.
 
 ## Thumbs-up: the user's go-ahead
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { afterSend, getDraft, heldThreads, releaseDraft, setDraft } from "../web/lib/drafts";
+import { afterSend, getDraft, heldThreads, holdForEdit, releaseDraft, setDraft } from "../web/lib/drafts";
 
 test("a thread with typed text is held, and can't be released", () => {
   setDraft("t_a", "half a rep");
@@ -27,4 +27,14 @@ test("text typed while a reply was sending is kept", () => {
   expect(afterSend("first", "first")).toBe("");
   expect(afterSend("first\nsecond", "first")).toBe("second");
   expect(afterSend("rewritten", "first")).toBe("rewritten");
+});
+
+test("an edit holds the thread on its own, whatever happens to a reply", () => {
+  const stop = holdForEdit("t_d");
+  setDraft("t_d", "x");
+  setDraft("t_d", "");
+  releaseDraft("t_d");
+  expect(heldThreads().has("t_d")).toBe(true);
+  stop();
+  expect(heldThreads().has("t_d")).toBe(false);
 });
