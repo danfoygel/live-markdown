@@ -38,6 +38,7 @@ import { locate, makeAnchor, makePointAnchor } from "../editor/anchor";
 import type { BlockEdit } from "../editor/blockEdit";
 import type { PlainText } from "../editor/plaintext";
 import { api } from "../lib/api";
+import { useHeldThreads } from "../lib/drafts";
 import { BlockEditor, type BlockEditorHandle } from "./BlockEditor";
 import {
   applyUndo,
@@ -473,6 +474,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
   const freshModel = useRef<TextModel | null>(null);
   const modelStale = () => freshModel.current !== model;
   const [active, setActive] = useState<string | null>(null);
+  const held = useHeldThreads();
   const [composing, setComposing] = useState<Anchor | null>(null);
   const [bubble, setBubble] = useState<{ top: number; left: number } | null>(null);
 
@@ -507,7 +509,9 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
   // offset never comes from a file text the editor has since moved on from.
   const liveModel = () => (review?.plainRange ? (buildModel() ?? model) : model);
 
-  const shown = threads.filter((t) => t.state !== "resolved" || review?.showResolved);
+  const shown = threads.filter(
+    (t) => t.state !== "resolved" || review?.showResolved || held.has(t.id),
+  );
   const locs = useMemo(() => {
     const out = new Map<string, Loc>();
     if (!model) return out;
@@ -536,7 +540,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
       if (l) out.set("new", l);
     }
     return out;
-  }, [model, threads, review?.showResolved, review?.otherDoc, composing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, threads, held, review?.showResolved, review?.otherDoc, composing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Highlights go through the CSS Custom Highlight API, which paints ranges
   // without touching the DOM React owns.
@@ -889,8 +893,9 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
 
   const located = shown.filter((t) => locs.has(t.id));
   // Threads whose text is gone sit at the top, except in a one-section view,
-  // which leaves out everything it can't place in the section.
-  const detached = model?.range ? [] : shown.filter((t) => !locs.has(t.id));
+  // which leaves out everything it can't place in the section, unless a reply
+  // is being typed there.
+  const detached = shown.filter((t) => !locs.has(t.id) && (!model?.range || held.has(t.id)));
   const hasCards = located.length > 0 || detached.length > 0 || composing !== null;
 
   const counts = changeCount(rows);
@@ -1000,6 +1005,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
           }}
           onChanged={review.onThreadsChanged}
           onCancelNew={() => setComposing(null)}
+          onError={review.onError}
           onSubmitNew={async (body) => {
             if (!composing) return;
             const r = await api<{ thread: Thread }>("/api/threads", {
