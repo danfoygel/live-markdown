@@ -168,13 +168,20 @@ example:
 > history.** If not, the file holds only open comments and pending changes.
 
 The answer is remembered for that file, so the question comes up only once. Until it's
-answered, the file is current only.
+answered, a new document's file is current only, and a document that already has comments
+isn't migrated (see below).
 
 ### Migration
 
-If the document already has `.comments/<doc>.json`, the editor converts its threads into the
-new file, then deletes the old JSON file. With history on, local snapshots become edit events
-too. With current only, resolved threads aren't carried over.
+If the document already has `.comments/<doc>.json`, migration waits until the user answers the
+question above. Until then the editor keeps using the JSON file, with every thread in it.
+
+- **With history on,** all threads are converted, and local snapshots become edit events.
+- **With current only,** open threads are converted and resolved ones are dropped. The question
+  says so first, with how many there are.
+
+The JSON file is deleted only after the new file is written and read back with every thread it
+should hold.
 
 Comments already follow a renamed doc (`followRename` in `server/comments.ts`). The companion
 file needs the same.
