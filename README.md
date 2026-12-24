@@ -66,8 +66,9 @@ watching". Then:
   new text along with the old, so it can adjust what it already did.
 - **Thumbs-up is a go-ahead.** Claude only edits the doc on its own. For work outside it, like
   a code change or another file, it proposes the work in the thread. React with a thumbs-up
-  to tell it to go ahead. Anything that leaves your machine, like a git push, still needs a
-  yes in chat.
+  to tell it to go ahead. The 👍 button over a selection does the same for the doc's own text:
+  on a proposal it means go ahead, on a statement it means you agree. Anything that
+  leaves your machine, like a git push, still needs a yes in chat.
 - **Edit directly.** Type in the page as usual. When you leave the paragraph, Claude gets a
   diff of what you changed. It fixes knock-on effects elsewhere in the file (a renamed term, a
   number that no longer matches) and leaves your text alone. A request typed into the doc,

@@ -129,6 +129,14 @@ go-ahead, so they don't have to switch to chat:
 - If your message proposed nothing, the thumbs-up only means agreement: do nothing.
 - It doesn't cover anything that leaves this machine, or Claude Code's own permission prompts.
 
+The user can also put a 👍 on the document's own text: a new comment that is just "👍". What it
+means depends on the text it's on:
+
+- On a statement, the user agrees with it. Change nothing, don't reply, and resolve the thread.
+- On a proposed implementation, it's the go-ahead for what the marked text covers. Do it as
+  above, then reply with what you did.
+- If you can't tell which, ask in the thread.
+
 So when a comment asks for work outside the doc, reply with a short proposal (what you'd
 change, roughly how big) and end it by inviting a thumbs-up.
 

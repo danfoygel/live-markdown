@@ -29,15 +29,16 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import type { Anchor, Thread } from "../../shared/types";
+import { THUMBS_UP, type Anchor, type Thread } from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
 import { domMatches, paintMatches } from "../lib/domFind";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
-import { MarginCards, NEEDS_REPO, useCommentMargin } from "../components/Margin";
+import { MarginCards, NEEDS_REPO, ThumbsUpButton, useCommentMargin } from "../components/Margin";
 import { locate, makeAnchor, makePointAnchor } from "../editor/anchor";
 import type { BlockEdit } from "../editor/blockEdit";
 import type { PlainText } from "../editor/plaintext";
 import { api } from "../lib/api";
+import { useHeldThreads } from "../lib/drafts";
 import { BlockEditor, type BlockEditorHandle } from "./BlockEditor";
 import {
   applyUndo,
@@ -473,6 +474,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
   const freshModel = useRef<TextModel | null>(null);
   const modelStale = () => freshModel.current !== model;
   const [active, setActive] = useState<string | null>(null);
+  const held = useHeldThreads();
   const [composing, setComposing] = useState<Anchor | null>(null);
   const [bubble, setBubble] = useState<{ top: number; left: number } | null>(null);
 
@@ -507,7 +509,9 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
   // offset never comes from a file text the editor has since moved on from.
   const liveModel = () => (review?.plainRange ? (buildModel() ?? model) : model);
 
-  const shown = threads.filter((t) => t.state !== "resolved" || review?.showResolved);
+  const shown = threads.filter(
+    (t) => t.state !== "resolved" || review?.showResolved || held.has(t.id),
+  );
   const locs = useMemo(() => {
     const out = new Map<string, Loc>();
     if (!model) return out;
@@ -536,7 +540,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
       if (l) out.set("new", l);
     }
     return out;
-  }, [model, threads, review?.showResolved, review?.otherDoc, composing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, threads, held, review?.showResolved, review?.otherDoc, composing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Highlights go through the CSS Custom Highlight API, which paints ranges
   // without touching the DOM React owns.
@@ -695,7 +699,28 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
     return onOldSide(c);
   };
 
-  const commentOnSelection = () => {
+  const postComment = async (anchor: Anchor, body: string) => {
+    if (!review) return null;
+    const r = await api<{ thread: Thread }>("/api/threads", { path: review.path, anchor, body });
+    review.onThreadsChanged();
+    return r.thread;
+  };
+
+  // Opens the composer on `anchor`, or with `body`, posts that comment right
+  // away and deselects, which closes the bubble.
+  const startComment = (anchor: Anchor, body?: string) => {
+    if (body) {
+      window.getSelection()?.removeAllRanges();
+      postComment(anchor, body).catch((e) =>
+        review?.onError(e instanceof Error ? e.message : String(e)),
+      );
+      return;
+    }
+    setComposing(anchor);
+    setActive(null);
+  };
+
+  const commentOnSelection = (body?: string) => {
     if (review && !review.canComment) {
       review.onError(NEEDS_REPO);
       return;
@@ -709,10 +734,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
       const r = be.range();
       be.finish();
       const anchor = e.edit.anchor(r.from, r.to);
-      if (anchor?.exact.trim()) {
-        setComposing(anchor);
-        setActive(null);
-      }
+      if (anchor?.exact.trim()) startComment(anchor, body);
       return;
     }
     const root = diffRef.current;
@@ -722,6 +744,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
     let range = sel.getRangeAt(0);
     if (!root.contains(range.commonAncestorContainer)) return;
     if (range.collapsed) {
+      if (body) return; // the second click of a double-click on 👍
       // Nothing selected: the whole block the cursor is in.
       const c = range.startContainer;
       const el = (c.nodeType === Node.ELEMENT_NODE ? (c as Element) : c.parentElement)?.closest(
@@ -743,8 +766,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
         );
       return;
     }
-    setComposing(anchor);
-    setActive(null);
+    startComment(anchor, body);
   };
 
   useImperativeHandle(ref, () => ({
@@ -889,8 +911,9 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
 
   const located = shown.filter((t) => locs.has(t.id));
   // Threads whose text is gone sit at the top, except in a one-section view,
-  // which leaves out everything it can't place in the section.
-  const detached = model?.range ? [] : shown.filter((t) => !locs.has(t.id));
+  // which leaves out everything it can't place in the section, unless a reply
+  // is being typed there.
+  const detached = shown.filter((t) => !locs.has(t.id) && (!model?.range || held.has(t.id)));
   const hasCards = located.length > 0 || detached.length > 0 || composing !== null;
 
   const counts = changeCount(rows);
@@ -1000,16 +1023,12 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
           }}
           onChanged={review.onThreadsChanged}
           onCancelNew={() => setComposing(null)}
+          onError={review.onError}
           onSubmitNew={async (body) => {
             if (!composing) return;
-            const r = await api<{ thread: Thread }>("/api/threads", {
-              path: review.path,
-              anchor: composing,
-              body,
-            });
+            const t = await postComment(composing, body);
             setComposing(null);
-            setActive(r.thread.id);
-            review.onThreadsChanged();
+            if (t) setActive(t.id);
           }}
         />
       </div>
@@ -1024,6 +1043,7 @@ export const DiffView = forwardRef<DiffHandle, Props>(function DiffView(props, r
           >
             Comment
           </button>
+          <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
         </div>
       )}
     </div>
