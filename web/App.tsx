@@ -355,8 +355,10 @@ export function App() {
 
   const attachOrphan = async (from: string) => {
     if (!file) return;
+    // With history off, the server refuses and says to turn it on first.
     const starts =
-      history?.companion?.history !== true && orphans.some((o) => o.path === from && o.history);
+      (history?.companion?.history ?? null) === null &&
+      orphans.some((o) => o.path === from && o.history);
     if (
       starts &&
       !confirm(
