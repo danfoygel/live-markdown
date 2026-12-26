@@ -90,19 +90,27 @@ export function knownHash(absPath: string): string | undefined {
   return watched.get(absPath)?.hash;
 }
 
+/**
+ * Reports a change on disk now rather than at the next poll, so that what's
+ * about to read or write the file doesn't take it in unnoticed.
+ */
+export function checkNow(p: string): void {
+  const w = watched.get(p);
+  if (!w) return;
+  const s = statOf(p);
+  if (s.mtime === w.mtime && s.size === w.size) return;
+  w.mtime = s.mtime;
+  w.size = s.size;
+  if (s.size < 0) return;
+  const text = readFileSync(p, "utf8");
+  const hash = sha1(text);
+  if (hash === w.hash) return;
+  w.hash = hash;
+  onExternalChange(p, text, hash);
+}
+
 setInterval(() => {
-  for (const [p, w] of watched) {
-    const s = statOf(p);
-    if (s.mtime === w.mtime && s.size === w.size) continue;
-    w.mtime = s.mtime;
-    w.size = s.size;
-    if (s.size < 0) continue;
-    const text = readFileSync(p, "utf8");
-    const hash = sha1(text);
-    if (hash === w.hash) continue;
-    w.hash = hash;
-    onExternalChange(p, text, hash);
-  }
+  for (const p of watched.keys()) checkNow(p);
 }, 250);
 
 /** Writes the editor's version. Returns the new hash, or null on a conflict. */

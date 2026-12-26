@@ -22,9 +22,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { THUMBS_UP, type Anchor, type Author, type FileInfo, type Thread } from "../../shared/types";
+import {
+  THUMBS_UP,
+  type Anchor,
+  type Author,
+  type FileInfo,
+  type ReviewState,
+  type Thread,
+} from "../../shared/types";
 import type { FindRequest, FindStatus } from "../components/FindBar";
 import { MarginCards, NEEDS_REPO, ThumbsUpButton, useCommentMargin } from "../components/Margin";
+import { ProposalCard, ProposalMarker } from "../components/Proposals";
 import { api, onConnection, onServerEvent } from "../lib/api";
 import { useHeldThreads } from "../lib/drafts";
 import { firstFrom, scrollRectIntoView } from "../lib/findText";
@@ -42,10 +50,19 @@ import {
 import { baseExtensions, editorSchema } from "../markdown/schema";
 import { locate, makeAnchor } from "./anchor";
 import { replaceBlock, type BlockEdit } from "./blockEdit";
-import { commentKey, DecorationLayers, findKey, flashKey } from "./decorations";
+import {
+  claudesKey,
+  commentKey,
+  DecorationLayers,
+  findKey,
+  flashKey,
+  lockKey,
+  mineKey,
+} from "./decorations";
 import { findMatches, type FindMatch } from "./find";
 import { BlockHandle } from "./handle";
 import { plainText, plainToPos, plainToRanges, posToPlain, type PlainText } from "./plaintext";
+import { drawClaudes, drawMine, showsInPage, sourceToPos } from "./proposals";
 import { SlashCommands } from "./slash";
 import { revealTr, toggleKey, visiblePos } from "./toggle";
 import { currentKind, KINDS, turnIntoAll } from "./turnInto";
@@ -79,6 +96,8 @@ export type EditorHandle = {
 type Props = {
   file: FileInfo;
   threads: Thread[];
+  /** Both parties' modes and the changes waiting for approval; null until loaded */
+  review: ReviewState | null;
   showResolved: boolean;
   listening: boolean;
   onSaveState: (s: SaveState, detail?: string) => void;
@@ -182,6 +201,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     hash: string;
     author: Author;
     snapshot?: string;
+    quiet?: boolean;
   } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const propsRef = useRef(props);
@@ -253,8 +273,21 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     }, 2600);
   };
 
-  const mergeWith = (text: string, hash: string, author: Author, snapshot?: string) => {
+  const mergeWith = (
+    text: string,
+    hash: string,
+    author: Author,
+    snapshot?: string,
+    quiet = false,
+  ) => {
     const ed = editorRef.current!;
+    // Only the file under the user's pending changes moved: what the editor
+    // started from is the same.
+    if (text === modelRef.current.text) {
+      baseHash.current = hash;
+      scheduleSave();
+      return;
+    }
     const theirs = parseDocument(text, ed.schema);
     const { nodes, conflicts, dropped } = mergeBlocks(
       modelRef.current.blocks.map((b) => b.key),
@@ -262,7 +295,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       contentBlocks(theirs.doc),
       modelRef.current.blocks.map((b) => b.list?.items.map((it) => it.key)),
     );
-    if (dropped.length) {
+    if (dropped.length && !quiet) {
       // Tell the watching Claude session which of its edits the merge threw
       // away, as the markdown it wrote, so it can reapply them.
       const src = new Map(theirs.model.blocks.map((b) => [b.key, b.src]));
@@ -281,6 +314,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     dirty.current = serializeDocument(ed.state.doc, theirs.model) !== text;
     if (dirty.current) scheduleSave();
     flash(range);
+    if (quiet) return;
     propsRef.current.onExternal({
       author,
       blocks: range?.count ?? 0,
@@ -295,6 +329,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     hash: string;
     author: Author;
     snapshot?: string;
+    quiet?: boolean;
   }) => {
     const ed = editorRef.current;
     if (!ed || ev.hash === baseHash.current) return;
@@ -303,7 +338,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
       return;
     }
     if (dirty.current) {
-      mergeWith(ev.text, ev.hash, ev.author, ev.snapshot);
+      mergeWith(ev.text, ev.hash, ev.author, ev.snapshot, ev.quiet);
       return;
     }
     const parsed = parseDocument(ev.text, ed.schema);
@@ -311,6 +346,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     modelRef.current = parsed.model;
     baseHash.current = ev.hash;
     flash(range);
+    if (ev.quiet) return;
     propsRef.current.onExternal({
       author: ev.author,
       blocks: range?.count ?? 0,
@@ -405,7 +441,16 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
         handleClick(view, pos) {
           const set = commentKey.getState(view.state);
           const hit = set?.find(pos, pos).find((d) => (d.spec as { thread?: string }).thread);
+          const prop = claudesKey.getState(view.state)?.find(pos, pos)[0];
           if (hit) setActive((hit.spec as { thread: string }).thread);
+          else if (prop) setActive((prop.spec as { proposal: string }).proposal);
+          else if (mineKey.getState(view.state)?.find(pos, pos).length) {
+            // The user's changes are drawn together: the card nearest above is this one's.
+            let near: [string, number] | null = null;
+            for (const [id, p] of minePos.current)
+              if (p <= pos && (!near || p > near[1])) near = [id, p];
+            if (near) setActive(near[0]);
+          }
           // Narrow layout: an open card covers the page, so a click in the
           // text closes it. (Wide layout keeps it open, so a half-written
           // reply survives moving the cursor.)
@@ -602,6 +647,58 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     return () => clearTimeout(t);
   }, [editor, props.threads, props.showResolved, held, active, composing, docVersion]);
 
+  // ---- Proposed changes ------------------------------------------------------
+  const { review } = props;
+  const userMode = review?.modes.you ?? "edit";
+  const locked = userMode === "comment";
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!locked, false);
+    editor.view.dispatch(editor.state.tr.setMeta(lockKey, locked));
+  }, [editor, locked]);
+
+  const [propPos, setPropPos] = useState<Map<string, number>>(new Map());
+  const [spelledOut, setSpelledOut] = useState<Set<string>>(new Set());
+  const minePos = useRef(new Map<string, number>());
+  useEffect(() => {
+    const ed = editor;
+    if (!ed || !review) return;
+    const claudes = review.proposals.filter((p) => p.by === "claude");
+    const mine = review.proposals.filter((p) => p.by === "you");
+    const draw = () => {
+      if (ed.isDestroyed) return;
+      const doc = ed.state.doc;
+      const text = serializeDocument(doc, modelRef.current);
+      const model = modelRef.current;
+      const { decos, positions: pos } = drawClaudes(doc, model, text, claudes, active);
+      const tr = ed.state.tr.setMeta(claudesKey, DecorationSet.create(doc, decos));
+      // In edit mode only what was already waiting is marked, not typing that's
+      // about to be saved: the marks move with the text until it is.
+      if (userMode !== "edit" || !dirty.current) {
+        const waiting = userMode === "review" || mine.some((p) => p.now === undefined);
+        tr.setMeta(mineKey, waiting ? DecorationSet.create(doc, drawMine(doc, review.file)) : DecorationSet.empty);
+      }
+      ed.view.dispatch(tr);
+      // Each of the user's proposals starts where its passage does in the file,
+      // moved along by the ones before it.
+      let shift = 0;
+      minePos.current = new Map();
+      for (const p of [...mine].sort((a, b) => a.at - b.at)) {
+        const lead = /^\n*/.exec(p.before.trim() ? p.before : p.after)![0].length;
+        const at = sourceToPos(doc, model, p.at + shift + lead);
+        pos.set(p.id, at);
+        if (p.now === undefined) {
+          shift += p.after.length - p.before.length;
+          minePos.current.set(p.id, at);
+        }
+      }
+      setPropPos(pos);
+      setSpelledOut(new Set(claudes.filter((p) => !showsInPage(text, p)).map((p) => p.id)));
+    };
+    const t = setTimeout(draw, claudes.length > 3 && dirty.current ? 300 : 60);
+    return () => clearTimeout(t);
+  }, [editor, review, userMode, active, docVersion]);
+
   const applyCaption = () => {
     const ed = editorRef.current;
     if (!ed || !imageSel) return;
@@ -682,6 +779,8 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     async replaceText(text: string, label: string) {
       const ed = editorRef.current;
       if (!ed) return;
+      if (propsRef.current.review?.modes.you === "comment")
+        throw new Error("You're in comment mode on this file, so its text can't be changed.");
       await save();
       const r = await api<{ hash?: string; conflict?: FileInfo }>("/api/file/save", {
         path: file.path,
@@ -855,7 +954,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
     gridWidth: 804, // 740 of text plus 32px padding each side
     topOf: (key) => {
       const ed = editorRef.current;
-      const p = key === "new" ? composing?.pos : positions.get(key);
+      const p = key === "new" ? composing?.pos : (positions.get(key) ?? propPos.get(key));
       if (!ed || p === undefined) return null;
       try {
         // Text in a closed toggle is hidden, so its card sits by the toggle.
@@ -872,7 +971,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
   // Opening a thread whose text is in a closed toggle opens the toggle.
   useEffect(() => {
     const ed = editorRef.current;
-    const p = active ? positions.get(active) : undefined;
+    const p = active ? (positions.get(active) ?? propPos.get(active)) : undefined;
     if (!ed || p === undefined) return;
     const reveal = revealTr(ed.state, Math.min(p, ed.state.doc.content.size));
     if (reveal) ed.view.dispatch(reveal);
@@ -907,6 +1006,7 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
               {imageSel ? (
                 <>
                   <form
+                    hidden={locked}
                     className="bubble-link bubble-caption"
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -930,6 +1030,19 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
                   <span className="bubble-sep" />
                   <button
                     title="Comment on this image (⌘⇧M)"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      commentOnSelection();
+                    }}
+                  >
+                    Comment
+                  </button>
+                  <ThumbsUpButton onClick={() => commentOnSelection(THUMBS_UP)} />
+                </>
+              ) : locked ? (
+                <>
+                  <button
+                    title="Comment (⌘⇧M)"
                     onMouseDown={(e) => {
                       e.preventDefault();
                       commentOnSelection();
@@ -1069,6 +1182,36 @@ export const EditorView = forwardRef<EditorHandle, Props>(function EditorView(pr
         <EditorContent editor={editor} />
       </div>
       <div className={`margin-col${narrow ? " narrow" : ""}`} ref={marginRef}>
+        {review?.proposals.map((p) => {
+          const open = active === p.id;
+          const activate = () => {
+            setActive(p.id);
+            setComposing(null);
+          };
+          return (
+            <div
+              key={p.id}
+              className={`card-slot${open ? " open" : ""}`}
+              data-card
+              data-key={p.id}
+              data-active={open ? "1" : "0"}
+            >
+              {narrow && !open ? (
+                <ProposalMarker p={p} onOpen={activate} />
+              ) : (
+                <ProposalCard
+                  p={p}
+                  active={open}
+                  modes={review.modes}
+                  listening={props.listening}
+                  spellOut={spelledOut.has(p.id)}
+                  onActivate={activate}
+                  onError={props.onError}
+                />
+              )}
+            </div>
+          );
+        })}
         <MarginCards
           threads={[...detached, ...located]}
           narrow={narrow}

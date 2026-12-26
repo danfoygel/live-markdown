@@ -88,6 +88,28 @@ watching". Then:
   can also diff against the last commit, any commit, or any saved version, inline or side by
   side, and comment on text in the diff.
 
+### Edit, review and comment modes
+
+You and Claude each have a mode on each doc, set separately in the top bar:
+
+- **Edit:** changes go straight into the file. A new doc starts with both of you here.
+- **Review:** changes show as proposals, with deletions struck through and additions underlined in
+  their author's color. The file doesn't change until the other one approves.
+- **Comment:** no changes to the text, only comments.
+
+With Claude in review, each of its changes has Approve and Reject buttons beside it, and Claude
+gets your reason if you give one. It can still fix typos directly. With you in review, everything
+you type waits for Claude, which approves it, asks about it, or rejects it with a reason in a
+thread. Your changes are split by paragraph or list item (new ones typed in a row count as one),
+and each is approved or rejected as a whole. If you go back to edit mode with changes still waiting, each has an Apply now button.
+
+If the text under a proposal changes, it's marked out of date and can't be approved until its
+author updates it. If the file changes on disk while Claude isn't in edit mode, the editor says so
+and offers Undo. It leaves the change in, since it may be yours, from another app.
+
+Modes and proposals are kept in the doc's companion file, so review and comment modes need a git
+repo.
+
 When Claude revises text you wrote, it can open the file on the diff from your version, so
 ⌘⇧C shows its changes straight away.
 
@@ -119,8 +141,11 @@ Install it from a terminal session's prompt:
 Answer `y` to add the marketplace, then pick a scope. In the desktop app, click + next to the
 prompt box, then Plugins, Add marketplace with `danfoygel/live-markdown`, then Add plugin.
 
-The mod changes only what the chat shows. Claude still reads each notice as the editor wrote
-it, relayed by the mod.
+Claude still reads each notice as the editor wrote it, relayed by the mod.
+
+The mod also keeps Claude to its mode: while Claude is in review or comment mode on a doc, its
+Edit and Write tools are refused there, and it's told how to propose the change instead. Without
+the mod, Claude is only told its mode, and the editor flags any direct edit.
 
 ## When comments don't arrive
 
@@ -142,7 +167,8 @@ watching, and how many comments are waiting.
 - Everything runs on your machine. The server listens on localhost only.
 - Each doc in a git repo gets a companion file beside it, such as `PLAN.history.html` for
   `PLAN.md`, to commit with the doc. You choose what it holds:
-  - **Open comments only.** A resolved comment is deleted. This is how a new doc starts.
+  - **Open comments only.** Also your modes and the changes waiting for approval. A resolved
+    comment or settled change is deleted. This is how a new doc starts.
   - **Full history.** Every comment and every edit is kept. That includes text you type and then
     delete, and removing it later means rewriting git history.
 

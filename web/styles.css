@@ -1934,3 +1934,106 @@ kbd {
 .home-file:hover {
   background: var(--bg-hover);
 }
+
+/* ---- Edit and review modes ----------------------------------------------- */
+
+.modes {
+  display: flex;
+  gap: 6px;
+}
+.modes label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px 4px 2px 8px;
+  white-space: nowrap;
+}
+.modes label.on {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.modes select {
+  border: 0;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Proposed changes, in their author's color. */
+.by-you {
+  --by: var(--accent);
+}
+.by-claude {
+  --by: #d97757;
+}
+.prop-ins {
+  color: color-mix(in srgb, var(--by) 80%, var(--text));
+  text-decoration: underline;
+  text-decoration-color: var(--by);
+  text-underline-offset: 3px;
+}
+.prop-del {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--by);
+}
+.prop-block,
+.prop.active {
+  background: color-mix(in srgb, var(--by) 9%, transparent);
+  border-radius: 3px;
+}
+.by-claude.prop {
+  cursor: pointer;
+}
+.prop-card .prop-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.prop-stale {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--amber);
+}
+.prop-passage {
+  margin-top: 6px;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prop-passage ins {
+  text-decoration: none;
+  background: var(--ins-bg);
+  color: var(--ins-text);
+}
+.prop-passage del {
+  background: var(--del-bg);
+  color: var(--del-text);
+}
+.prop-reason {
+  width: 100%;
+  margin-top: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.prop-marker {
+  color: var(--by);
+}
+/* The mode names stay legible in a narrow window; the word count, which the
+   bar can do without, gives way, and then the bar wraps. */
+@media (max-width: 1080px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .topbar .word-count {
+    display: none;
+  }
+}

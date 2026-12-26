@@ -17,6 +17,18 @@
 //   bun cli.ts resolve <thread>
 //   bun cli.ts comment <file.md> "<quote>" "<message>"
 //                                             start a thread on a passage, quoted as it reads
+//   bun cli.ts mode <file.md> [review|comment] whose changes land and whose wait; can only hold Claude back
+//   bun cli.ts proposals <file.md>            the changes waiting for approval, in full
+//   bun cli.ts propose <file.md> "<old>" "<new>" [--why "<reason>"]
+//                                             propose a change to a passage, quoted as markdown
+//   bun cli.ts propose --update <proposal> <file.md> "<old>" "<new>"
+//                                             write one of your proposals anew
+//   bun cli.ts propose <file.md> --from <copy.md> [--why "<reason>"]
+//                                             propose everything an edited copy of the file changes
+//   bun cli.ts fix <file.md> "<old>" "<new>"  a typo-sized fix, straight into the file (review mode only)
+//   bun cli.ts approve <proposal>             put one of the user's changes in the file
+//   bun cli.ts reject <proposal> "<reason>"   turn it down; the reason starts a thread
+//                                             (show, reply and withdraw take a proposal too)
 //   bun cli.ts history <file.md> [on|off]     whether its companion file keeps history (the user's call)
 //   bun cli.ts watch [file]                   send comments on a file (or all files) to this session
 //   bun cli.ts unwatch [file]                 stop sending them here
@@ -24,7 +36,7 @@
 
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Companion, Thread } from "./shared/types";
+import type { Companion, Mode, Proposal, ReviewState, Thread } from "./shared/types";
 
 const PORT = Number(process.env.EDITOR_PORT) || 3070;
 const BASE = `http://localhost:${PORT}`;
@@ -149,6 +161,25 @@ function printThread(t: Thread & { display?: string }, full = false): void {
     );
 }
 
+const isProposal = (id: string | undefined) => /^p_/.test(id ?? "");
+const act = (id: string, action: string, reason?: string) =>
+  call<{ thread?: string; stale?: string[] }>(`/api/proposals/${id}/${action}`, { body: { reason } });
+
+/** Takes `name` and its value out of the arguments. The rest can be any text, dashes included. */
+function option(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  if (i < 0) return undefined;
+  const [, value] = args.splice(i, 2);
+  if (value === undefined) throw new Error(`${name} needs a value`);
+  return value;
+}
+
+const MODE_TEXT: Record<Mode, string> = {
+  edit: "changes land in the file directly",
+  review: "changes wait as proposals for the other's approval",
+  comment: "no changes to the text, only threads",
+};
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   const flags = new Set(rest.filter((a) => a.startsWith("--")));
@@ -165,7 +196,12 @@ async function main(argv: string[]): Promise<number> {
     case "open": {
       if (!args[0]) throw new Error("usage: open <file.md>");
       await ensureServer();
-      const r = await call<{ url: string; path: string; companion?: Companion | null }>("/api/open", {
+      const r = await call<{
+        url: string;
+        path: string;
+        companion?: Companion | null;
+        mode?: Mode;
+      }>("/api/open", {
         body: { path: absolute(args[0]), create: flags.has("--create") },
       });
       console.log(r.url);
@@ -183,6 +219,8 @@ async function main(argv: string[]): Promise<number> {
           );
         }
       }
+      if (r.mode && r.mode !== "edit")
+        console.log(`Your mode on this file is ${r.mode}: ${MODE_TEXT[r.mode]}. Don't use the Edit tool on it.`);
       if (r.companion?.history === null) console.log(historyQuestion(r.companion, r.path));
       return 0;
     }
@@ -243,6 +281,10 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "show": {
+      if (isProposal(args[0])) {
+        console.log((await call<{ text: string }>(`/api/proposals/${args[0]}`)).text);
+        return 0;
+      }
       const r = await call<{ thread: Thread; display: string }>(`/api/threads/${args[0]}`);
       printThread({ ...r.thread, display: r.display }, true);
       return 0;
@@ -254,6 +296,11 @@ async function main(argv: string[]): Promise<number> {
     case "reply": {
       const [id, ...words] = args;
       if (!id || !words.length) throw new Error('usage: reply <thread> "<message>" [--resolve]');
+      if (isProposal(id)) {
+        const { thread } = await act(id, "reply", words.join(" "));
+        console.log(`Asked about ${id} in ${thread}. It stays open until you approve or reject it.`);
+        return 0;
+      }
       await call(`/api/threads/${id}/reply`, {
         body: { body: words.join(" "), author: "claude", resolve: flags.has("--resolve") },
       });
@@ -281,6 +328,83 @@ async function main(argv: string[]): Promise<number> {
       if (!r.editorOpen) console.log("No editor tab is open, so the user sees it when they open the file.");
       return 0;
     }
+    case "mode": {
+      const [file, mode] = args;
+      if (!file) throw new Error("usage: mode <file.md> [review|comment]");
+      await ensureServer();
+      const path = absolute(file);
+      const r = await call<ReviewState>(
+        mode ? "/api/review/mode" : `/api/review?path=${encodeURIComponent(path)}`,
+        mode ? { body: { path, who: "claude", mode } } : undefined,
+      );
+      console.log(`Claude: ${r.modes.claude} (${MODE_TEXT[r.modes.claude]})`);
+      console.log(`User: ${r.modes.you} (${MODE_TEXT[r.modes.you]})`);
+      return 0;
+    }
+    case "proposals": {
+      if (!args[0]) throw new Error("usage: proposals <file.md>");
+      const path = absolute(args[0]);
+      const r = await call<ReviewState>(`/api/review?path=${encodeURIComponent(path)}`);
+      if (!r.proposals.length) console.log("No open proposals.");
+      for (const p of r.proposals)
+        console.log(`${(await call<{ text: string }>(`/api/proposals/${p.id}`)).text}\n`);
+      return 0;
+    }
+    case "propose":
+    case "fix": {
+      const own = [...rest];
+      const why = option(own, "--why");
+      const update = option(own, "--update");
+      const from = option(own, "--from");
+      const [file, old, text] = own;
+      if (!file || (from ? own.length > 1 : own.length !== 3))
+        throw new Error(
+          cmd === "fix"
+            ? 'usage: fix <file.md> "<old>" "<new>"'
+            : 'usage: propose [--update <proposal>] <file.md> "<old>" "<new>" [--why "<reason>"], or propose <file.md> --from <copy.md>',
+        );
+      await ensureServer();
+      const path = absolute(file);
+      if (cmd === "fix") {
+        await call("/api/review/fix", { body: { path, old, new: text } });
+        console.log("Fixed in the file");
+        return 0;
+      }
+      const r = await call<{ proposals: Proposal[]; display: string; editorOpen: boolean }>(
+        "/api/review/propose",
+        {
+          body: from
+            ? { path, all: true, new: await Bun.file(absolute(from)).text(), why }
+            : { path, old, new: text, why, update },
+        },
+      );
+      console.log(
+        `${update ? "Updated" : "Proposed"} ${r.proposals.map((p) => p.id).join(", ")} on ${r.display}. The file changes once the user approves.`,
+      );
+      if (!r.editorOpen) console.log("No editor tab is open, so the user sees it when they open the file.");
+      return 0;
+    }
+    case "approve": {
+      if (!args.length) throw new Error("usage: approve <proposal> [<proposal> ...]");
+      for (const id of args) {
+        const { stale } = await act(id, "approve");
+        console.log(`${id} approved: it's in the file`);
+        if (stale?.length) console.log(`  This put your proposal ${stale.join(", ")} out of date: update or withdraw it.`);
+      }
+      return 0;
+    }
+    case "reject": {
+      const [id, ...words] = args;
+      if (!id || !words.length) throw new Error('usage: reject <proposal> "<reason>"');
+      const { thread } = await act(id, "reject", words.join(" "));
+      console.log(`${id} rejected. The reason is in ${thread}.`);
+      return 0;
+    }
+    case "withdraw":
+      if (!args[0]) throw new Error("usage: withdraw <proposal>");
+      await act(args[0], "withdraw");
+      console.log(`${args[0]} withdrawn`);
+      return 0;
     case "history": {
       const [file, answer] = args;
       if (!file || (answer && answer !== "on" && answer !== "off"))

@@ -137,7 +137,7 @@ describe("the page", () => {
   test("an event line that doesn't parse, or is of a kind not known here, is kept", () => {
     const s = make();
     const t = s.createThread(doc, anchor, "q");
-    const future = '{"id":"p_1","ts":"2026-12-01T00:00:00.000Z","type":"proposal","t":"p"},';
+    const future = '{"id":"z_1","ts":"2026-12-01T00:00:00.000Z","type":"from-a-later-version","t":"z"},';
     writeFileSync(file(), text().replace("\nnull\n", `\n${future}\n{"id":"broken\nnull\n`));
     s.addMessage(t.id, "claude", "a");
     expect(text()).toContain(future);

@@ -91,7 +91,7 @@ export type Thread = {
 export type Delivery = { sentAt: string; seenAt?: string };
 
 export type Deliveries = {
-  /** The latest notice about each thread, by thread id */
+  /** The latest notice about each thread or proposal, by its id */
   threads: Record<string, Delivery>;
   /** The latest notice about the user's direct edits */
   edit: Delivery | null;
@@ -115,6 +115,54 @@ export type Companion = {
   requested: boolean;
 };
 
+/**
+ * What a party's changes do to a doc: land in the file, wait as proposals for
+ * the other party to approve, or aren't allowed (threads only).
+ */
+export type Mode = "edit" | "review" | "comment";
+export type Party = "you" | "claude";
+export type Modes = Record<Party, Mode>;
+
+/** A change waiting for the other party's approval (shared/proposals.ts). */
+export type Proposal = {
+  id: string;
+  by: Party;
+  /** The passage's markdown when this was written, and what it would become */
+  before: string;
+  after: string;
+  /** The markdown on each side of the passage, and where it started */
+  prefix: string;
+  suffix: string;
+  start: number;
+  /** Claude's reason for the change */
+  why?: string;
+  /** The thread it's being discussed in */
+  thread?: string;
+  /** Which version of `after` Claude was last told of, for one of the user's */
+  told?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A proposal as the editor shows it. */
+export type ProposalView = Proposal & {
+  /** Where its passage is in the file, or near where it was when out of date */
+  at: number;
+  /** Set when it's out of date: the text there now */
+  now?: string;
+};
+
+export type ReviewState = {
+  modes: Modes;
+  /** Proposals need the companion file, so a doc outside a git repo has only edit mode */
+  available: boolean;
+  proposals: ProposalView[];
+  /** The file as it is on disk, without the user's pending changes */
+  file: string;
+  /** Changes made on disk while Claude wasn't in edit mode, not yet dealt with */
+  outside: { count: number; before: string | null } | null;
+};
+
 /** A comments file whose doc is gone, offered to a doc that has no comments. */
 export type OrphanedComments = {
   /** The old doc's path in the repo */
@@ -128,7 +176,10 @@ export type OrphanedComments = {
 
 // Server -> editor websocket messages.
 export type ServerEvent =
-  | { type: "file"; path: string; text: string; hash: string; author: Author; snapshot?: string }
+  | { type: "file"; path: string; text: string; hash: string; author: Author; snapshot?: string; quiet?: boolean }
+  // `text` in a file event is what the editor shows: the file with the user's own proposals applied.
+  // `quiet` marks one that came from approving or rejecting, which isn't an outside edit.
+  | { type: "review"; path: string; review: ReviewState; news?: string }
   | { type: "threads"; path: string; threads: Thread[] }
   | { type: "deliveries"; path: string; deliveries: Deliveries }
   // Which files a Claude session watches: `all` when one watches every file.

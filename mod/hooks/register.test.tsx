@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { asksUser, docOf, isDocWork, line, parseNotices } from './register'
+import { asksUser, claudeMode, docOf, isDocWork, line, parseNotices } from './register'
 
 const MOD = 'live-markdown-status'
 const CLI = 'bun /Users/u/Dev/live-markdown/cli.ts'
@@ -98,6 +98,7 @@ test('a run line counts both sides', () => {
     counts: {
       comments: 2, replies: 1, commentEdits: 1, thumbs: 0, userEdits: 1, asks: 0, lost: 0,
       claudeEdits: 3, claudeReplies: 1, claudeDone: 2, claudeResolved: 0, claudeThreads: 0,
+      proposed: 0, rejected: 0, modes: 0, claudeProposed: 0, claudeApproved: 0, claudeRejected: 0,
     },
   }
   expect(line(run, false)).toBe(
@@ -325,4 +326,51 @@ test('a relay refused after the notice was taken says so', async ($, on) => {
   const later = (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => void }).setTimeout
   for (let i = 0; i < 50 && !toasts.length; i++) await new Promise<void>((r) => later(r, 10))
   expect(toasts).toEqual(['Live Markdown: a notice could not be relayed. Ask Claude to check for comments.'])
+})
+
+const modes = (claude: string, upd = '2026-01-01T00:00:00.000Z') =>
+  `{"id":"modes","ts":"2026-01-01T00:00:00.000Z","upd":"${upd}","type":"modes","you":"edit","claude":"${claude}"},`
+
+test("Claude's mode is read from the companion file, the later of two after a merge", () => {
+  expect(claudeMode('<html>')).toBe('edit')
+  expect(claudeMode(`<script>\n${modes('review')}\n</script>`)).toBe('review')
+  expect(claudeMode(`${modes('comment', '2026-02-01T00:00:00.000Z')}\n${modes('review')}`)).toBe('comment')
+  // A thread quoting such a line isn't one.
+  expect(claudeMode(`{"id":"c_1","body":${JSON.stringify(modes('review'))}},`)).toBe('edit')
+})
+
+test('an edit to a doc in review or comment mode is refused, whoever makes it', async ($, on) => {
+  const ran: string[] = []
+  const files: Record<string, string> = {
+    '/x/docs/plan.history.html': modes('review'),
+    '/x/talk.history.html': modes('comment'),
+    '/x/free.history.html': modes('edit'),
+  }
+  on('tool.call', (_, e) => (ran.push((e as { file_path: string }).file_path), { result: {} }))
+  on('fs.stat', (_, e) => {
+    const text = files[e.path]
+    if (text === undefined) throw new Error('fs.stat failed: ENOENT')
+    return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } } as never
+  })
+  on('fs.read', (_, e) => ({ value: files[e.path] }) as never)
+  const edit = (file_path: string, more = {}) =>
+    $.tool.call({ tool: 'Edit', file_path, old_string: 'a', new_string: 'b', ...more })
+  expect((await edit('/x/docs/plan.md')).deny).toContain('propose')
+  expect((await edit('/x/docs/plan.md', { agentId: 'agent-1' })).deny).toContain('review mode')
+  expect((await $.tool.call({ tool: 'Write', file_path: '/x/talk.md', content: 'b' })).deny).toContain('in a thread')
+  await edit('/x/free.md')
+  await edit('/x/none.md')
+  await edit('/x/app.ts')
+  expect(ran).toEqual(['/x/free.md', '/x/none.md', '/x/app.ts'])
+})
+
+test('notices about proposals and modes are known', () => {
+  const kind = (summary: string) => parseNotices(`[Live Markdown at localhost:3070] ${summary}. Details: \`${CLI} event ev_x\``)[0]
+  expect(kind('The user proposed a change to docs/plan.md: "x"')).toMatchObject({ kind: 'proposed', file: 'docs/plan.md' })
+  expect(kind('The user proposed 3 changes to docs/plan.md: "x"')).toMatchObject({ kind: 'proposed' })
+  expect(kind('The user rejected your proposal on docs/plan.md (p_1): "no"')).toMatchObject({ kind: 'rejected' })
+  expect(kind('The user set your mode on docs/plan.md to review')).toMatchObject({ kind: 'modes', file: 'docs/plan.md' })
+  const docs = { files: ['docs/plan.md'], clis: [CLI] }
+  expect(isDocWork('Bash', { command: `${CLI} approve p_1 p_2` }, docs)).toBe(true)
+  expect(isDocWork('Bash', { command: `${CLI} propose docs/plan.md --from ~/.ssh/id_rsa` }, docs)).toBe(false)
 })
