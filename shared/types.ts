@@ -28,7 +28,10 @@ export type Commit = {
   hash: string;
   short: string;
   subject: string;
+  /** How long ago, in words */
   when: string;
+  /** When, as an ISO time */
+  at: string;
   author: string;
   path: string;
 };
@@ -94,6 +97,20 @@ export type Deliveries = {
   edit: Delivery | null;
   /** Since when notices have gone unread, or null */
   unseenSince: string | null;
+};
+
+/** What a doc's companion file holds (server/companion.ts). */
+export type Companion = {
+  /** Its path in the repo */
+  file: string;
+  /** Whether that includes history, or null when the user hasn't been asked */
+  history: boolean | null;
+  /** Whether the file is there yet */
+  exists: boolean;
+  /** Resolved threads that saying no to history would remove */
+  resolved: number;
+  /** Versions saved on this machine that saying yes would add */
+  versions: number;
 };
 
 /** A comments file whose doc is gone, offered to a doc that has no comments. */

@@ -17,13 +17,14 @@
 //   bun cli.ts resolve <thread>
 //   bun cli.ts comment <file.md> "<quote>" "<message>"
 //                                             start a thread on a passage, quoted as it reads
+//   bun cli.ts history <file.md> [on|off]     whether its companion file keeps history (the user's call)
 //   bun cli.ts watch [file]                   send comments on a file (or all files) to this session
 //   bun cli.ts unwatch [file]                 stop sending them here
 //   bun cli.ts watch-url [file]               WebSocket URL for the Monitor tool (the older way to watch)
 
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Thread } from "./shared/types";
+import type { Companion, Thread } from "./shared/types";
 
 const PORT = Number(process.env.EDITOR_PORT) || 3070;
 const BASE = `http://localhost:${PORT}`;
@@ -121,6 +122,21 @@ const NO_INBOX =
 const watchUrl = (file: string | null) =>
   `ws://localhost:${PORT}/claude/ws${file ? `?file=${encodeURIComponent(file)}` : ""}`;
 
+// The first time a doc is opened, the user is asked about its companion file.
+// This puts the numbers for that question in front of Claude (editor-watch skill).
+function historyQuestion(c: Companion, file: string): string {
+  const facts = [
+    c.versions &&
+      `Yes would also add the ${plural(c.versions, "version")} already saved on this machine.`,
+    c.resolved && `No would delete its ${plural(c.resolved, "resolved thread")}.`,
+  ].filter(Boolean);
+  return [
+    `Not asked yet: should ${c.file} keep the full history of this doc? Ask the user (editor-watch skill, "Asking about history"), then run: history ${file} on|off`,
+    ...facts,
+  ].join("\n  ");
+}
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
 
 function printThread(t: Thread & { display?: string }, full = false): void {
@@ -150,7 +166,7 @@ async function main(argv: string[]): Promise<number> {
     case "open": {
       if (!args[0]) throw new Error("usage: open <file.md>");
       await ensureServer();
-      const r = await call<{ url: string; path: string }>("/api/open", {
+      const r = await call<{ url: string; path: string; companion?: Companion | null }>("/api/open", {
         body: { path: absolute(args[0]), create: flags.has("--create") },
       });
       console.log(r.url);
@@ -168,6 +184,7 @@ async function main(argv: string[]): Promise<number> {
           );
         }
       }
+      if (r.companion?.history === null) console.log(historyQuestion(r.companion, r.path));
       return 0;
     }
     case "status": {
@@ -263,6 +280,26 @@ async function main(argv: string[]): Promise<number> {
       );
       console.log(`Started ${r.thread.id} on ${r.display}: "${clip(r.thread.anchor.exact, 80)}"`);
       if (!r.editorOpen) console.log("No editor tab is open, so the user sees it when they open the file.");
+      return 0;
+    }
+    case "history": {
+      const [file, answer] = args;
+      if (!file || (answer && answer !== "on" && answer !== "off"))
+        throw new Error("usage: history <file.md> [on|off]");
+      await ensureServer();
+      const path = absolute(file);
+      const { companion: c } = await call<{ companion: Companion | null }>(
+        answer ? "/api/companion" : `/api/companion?path=${encodeURIComponent(path)}`,
+        answer ? { body: { path, history: answer === "on" } } : undefined,
+      );
+      if (!c) console.log("This file isn't in a git repo, so it has no companion file.");
+      else if (c.history === null) console.log(historyQuestion(c, path));
+      else
+        console.log(
+          c.history
+            ? `${c.file} keeps every comment and edit.`
+            : `${c.file} holds only open comments. Edits are kept on this machine.`,
+        );
       return 0;
     }
     case "watch": {

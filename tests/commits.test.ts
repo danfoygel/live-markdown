@@ -8,6 +8,7 @@ const c = (short: string, subject: string): Commit => ({
   short,
   subject,
   when: "",
+  at: "",
   author: "",
   path: "doc.md",
 });

@@ -14,6 +14,7 @@ import type { Anchor, Author, OrphanedComments, ServerEvent, Thread } from "../s
 import app from "../web/index.html";
 import { IMAGE_TYPES, MAX_ASSET_BYTES, resolveAsset, saveAsset } from "./assets";
 import * as comments from "./comments";
+import { CompanionError, placeOf } from "./companion";
 import {
   readInfo,
   recentFiles,
@@ -246,8 +247,15 @@ function openFile(path: string) {
   watch(path, info.hash);
   edits.seen(path, info.text);
   touchRecent(path);
-  // Renamed in git since its comments were made: they move with it.
-  comments.followRename(path);
+  try {
+    // Renamed in git since its comments were made: they move with it.
+    comments.followRename(path);
+    comments.absorb(path);
+  } catch (e) {
+    // The doc opens all the same, with the comments left where they are.
+    if (!(e instanceof CompanionError)) throw e;
+    console.error(`comments of ${path} not moved: ${e.message}`);
+  }
   const last = history.latestSnapshot(path);
   if (!last || last.hash !== info.hash) {
     history.addSnapshot(
@@ -256,6 +264,7 @@ function openFile(path: string) {
       info.hash,
       last ? "external" : "you",
       last ? "Changed while closed" : "Opened",
+      true,
     );
   }
   return info;
@@ -355,6 +364,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const b = await body<{ path: string }>(req);
     const path = resolvePath(String(b.path ?? ""));
     if (!path) return bad("not a markdown path");
+    history.settle(path);
     return json({ sent: await edits.flush(path) });
   }
 
@@ -409,6 +419,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const info = openFile(path);
     return json({
       path,
+      companion: history.companionOf(path),
       url: `http://localhost:${PORT}/?path=${encodeURIComponent(urlPath(info.path)).replace(/%2F/g, "/")}`,
     });
   }
@@ -422,6 +433,42 @@ async function api(req: Request, url: URL): Promise<Response> {
       dirty: isDirty(path),
       beforeLastExternal: history.beforeLastExternal(path)?.id ?? null,
       beforeClaudeRound: history.beforeClaudeRound(path)?.id ?? null,
+      companion: history.companionOf(path),
+    });
+  }
+
+  // Whether the doc's companion file keeps history. The user decides: in the
+  // History drawer, or by answering Claude, which passes it on (cli.ts `history`).
+  if (p === "/api/companion" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    return json({ companion: history.companionOf(path) });
+  }
+
+  if (p === "/api/companion" && method === "POST") {
+    const b = await body<{ path: string; history: boolean }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path || !existsSync(path)) return bad("no such markdown file", 404);
+    if (typeof b.history !== "boolean") return bad("history must be true or false");
+    history.setHistory(path, b.history);
+    broadcastThreads(path);
+    broadcast({ type: "history", path });
+    return json({ companion: history.companionOf(path) });
+  }
+
+  // The companion file as a page. It can come from anyone who can push to the
+  // repo, so it's sandboxed: its script can't act as the editor.
+  if (p === "/api/companion/page" && method === "GET") {
+    const path = pathParam(url);
+    const file = path && placeOf(path)?.file;
+    if (!file || !existsSync(file)) return bad("no companion file", 404);
+    return new Response(Bun.file(file), {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "sandbox allow-scripts allow-popups",
+        "cache-control": "no-cache",
+        "x-content-type-options": "nosniff",
+      },
     });
   }
 
@@ -477,6 +524,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     const path = resolvePath(b.path);
     if (!path || !b.body?.trim()) return bad("path and body required");
     if (!comments.canComment(path)) return bad(comments.NEEDS_REPO);
+    history.settle(path);
     const t = comments.createThread(
       path,
       b.anchor,
@@ -509,6 +557,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!comments.canComment(path)) return bad(comments.NEEDS_REPO);
     const r = anchorForQuote(readInfo(path).text, String(b.quote ?? ""));
     if ("error" in r) return bad(r.error);
+    history.settle(path);
     const t = comments.createThread(
       path,
       r.anchor,
@@ -524,7 +573,9 @@ async function api(req: Request, url: URL): Promise<Response> {
   if (threadMatch) {
     const [, id, action] = threadMatch;
     const existing = comments.getThread(id);
-    if (!existing) return bad(`no thread ${id}`, 404);
+    if (!existing)
+      return bad(`no thread ${id} (with history off, a resolved thread is removed)`, 404);
+    const by = req.headers.get("origin") ? "you" : "claude";
     // Browsers send Origin with a POST, so one without it is Claude's CLI.
     if (method === "POST" && !req.headers.get("origin") && events.seenThread(id))
       broadcastDeliveries(existing.path);
@@ -544,9 +595,9 @@ async function api(req: Request, url: URL): Promise<Response> {
         history.latestSnapshot(existing.path)?.id,
       )!;
       if (author === "you") await deliver(t);
-      if (b.resolve) comments.setState(id, "resolved");
+      const closed = b.resolve ? comments.setState(id, "resolved", by) : undefined;
       broadcastThreads(existing.path);
-      return json({ thread: comments.getThread(id) });
+      return json({ thread: closed ?? comments.getThread(id) });
     }
     // The user rewrites one of their own messages, and Claude gets the new
     // text. Only from the editor page, like a thumbs-up. The response doesn't
@@ -589,9 +640,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     }
     if (action === "state" && method === "POST") {
       const b = await body<{ state: Thread["state"] }>(req);
-      comments.setState(id, b.state);
+      const t = comments.setState(id, b.state, by);
       broadcastThreads(existing.path);
-      return json({ thread: comments.getThread(id) });
+      return json({ thread: t });
     }
     if (action === "anchor" && method === "POST") {
       const b = await body<{ anchor: Anchor }>(req);
@@ -656,7 +707,14 @@ const server = Bun.serve({
   development: process.env.NODE_ENV === "production" ? false : { hmr: true, console: true },
   routes: {
     "/": app,
-    "/api/*": (req) => api(req, new URL(req.url)),
+    "/api/*": async (req) => {
+      try {
+        return await api(req, new URL(req.url));
+      } catch (e) {
+        if (e instanceof CompanionError) return bad(e.message);
+        throw e;
+      }
+    },
     "/ws": (req, srv) => {
       const denied = guard(req);
       if (denied) return denied;
@@ -720,5 +778,12 @@ const server = Bun.serve({
 setInterval(async () => {
   if (watchers.all().length && (await watchers.prune())) broadcastClaude();
 }, 60_000).unref();
+
+// Typing not recorded yet goes into its doc's history before the server stops.
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    history.settleAll();
+    process.exit(0);
+  });
 
 console.log(`Live Markdown running at http://localhost:${server.port}`);

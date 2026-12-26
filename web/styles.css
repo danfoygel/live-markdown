@@ -475,6 +475,23 @@ kbd {
   justify-content: space-between;
   padding: 0 4px 6px;
 }
+.companion {
+  margin: 0 6px 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-soft);
+}
+.companion p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.companion-actions {
+  display: flex;
+  gap: 6px;
+}
+.companion-actions a {
+  text-decoration: none;
+}
 .drawer-section {
   color: var(--text-muted);
   font-size: 11.5px;

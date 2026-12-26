@@ -22,7 +22,7 @@ const git = (...args: string[]) => {
 };
 const make = () => new CommentStore(join(dir, "data"), repo);
 const at = (p: string) => join(repo, p);
-const sidecar = (p: string) => join(repo, ".comments", `${p}.json`);
+const sidecar = (p: string) => at(p.replace(/\.md$/, ".history.html"));
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "rename-")));
@@ -73,7 +73,7 @@ describe("a rename git knows about", () => {
     expect(existsSync(sidecar("docs/old é.md"))).toBe(true);
   });
 
-  test("git isn't run when no comments file has lost its doc", () => {
+  test("git's history isn't searched when no comments file has lost its doc", () => {
     const s = make();
     s.followRename(at("docs/old é.md"), () => {
       throw new Error("ran git");
@@ -112,7 +112,7 @@ describe("a plain move", () => {
     renameSync(at("docs/old é.md"), at("new.md"));
     s.createThread(at("new.md"), anchor, "new");
     s.attach(at("new.md"), "docs/old é.md");
-    expect(make().threadsFor(at("new.md")).map((t) => t.messages[0].body)).toEqual(["new", "old"]);
+    expect(make().threadsFor(at("new.md")).map((t) => t.messages[0].body)).toEqual(["old", "new"]);
   });
 
   test("only a listed file can be attached", () => {

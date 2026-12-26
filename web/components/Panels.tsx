@@ -1,13 +1,53 @@
 // Popovers and drawers: history, the Claude status pill.
 
 import { useEffect, useRef, useState } from "react";
-import type { Commit, Delivery, Snapshot } from "../../shared/types";
+import type { Commit, Companion, Delivery, Snapshot } from "../../shared/types";
 import { commitLabel, commitTitles } from "../lib/commits";
 import { ago } from "./Threads";
 
 const AUTHOR_LABEL = { you: "You", claude: "Claude", external: "Outside edit" } as const;
 
+// Whether the doc's companion file keeps history. Claude asks this the first time
+// a doc is opened; this is where to see the answer or change it.
+function CompanionSetting(props: {
+  companion: Companion;
+  onChange: (history: boolean) => void;
+  pageUrl: string;
+}) {
+  const c = props.companion;
+  const name = c.file.split("/").pop();
+  return (
+    <div className="companion">
+      <p>
+        {c.history ? (
+          <>
+            Every comment and edit is kept in <b>{name}</b>, to commit with this file.
+          </>
+        ) : (
+          <>
+            Open comments are kept in <b>{name}</b>. Versions stay on this computer.
+          </>
+        )}
+      </p>
+      <div className="companion-actions">
+        <button className="btn small" onClick={() => props.onChange(!c.history)}>
+          {c.history ? "Stop keeping history" : "Keep full history"}
+        </button>
+        {c.exists && (
+          <a className="btn ghost small" href={props.pageUrl} target="_blank" rel="noreferrer">
+            Open as a page
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function HistoryPanel(props: {
+  /** Null for a file outside a git repo */
+  companion: Companion | null;
+  companionUrl: string;
+  onKeepHistory: (history: boolean) => void;
   snapshots: Snapshot[];
   commits: Commit[];
   baselineRef: string | null;
@@ -24,6 +64,13 @@ export function HistoryPanel(props: {
           Close
         </button>
       </div>
+      {props.companion && (
+        <CompanionSetting
+          companion={props.companion}
+          onChange={props.onKeepHistory}
+          pageUrl={props.companionUrl}
+        />
+      )}
       {props.commits.length > 0 && <div className="drawer-section">Commits</div>}
       {props.commits.map((c) => {
         const ref = `git:${c.hash}|${c.path}`;
@@ -42,7 +89,9 @@ export function HistoryPanel(props: {
           </div>
         );
       })}
-      <div className="drawer-section">Local versions</div>
+      <div className="drawer-section">
+        {props.companion?.history ? "Versions" : "Local versions"}
+      </div>
       {props.snapshots.slice(0, 80).map((s) => {
         const ref = `snap:${s.id}`;
         const label = `${s.label ?? AUTHOR_LABEL[s.author]}, ${new Date(s.ts).toLocaleString(undefined, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}`;

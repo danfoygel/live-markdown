@@ -18,15 +18,18 @@ that Dan labels `bug`; Dan writes and merges the PRs.
 - Comments not reaching Claude or not anchoring: `server/inbox.ts`, `server/events.ts`, `server/comments.ts`,
   `server/quoteAnchor.ts`, and `skills/editor-watch/SKILL.md`.
 - Live reload, merges and history: `server/files.ts`, `server/history.ts`, `server/edits.ts`.
-- Features listed in PLAN.md (edit/review modes, one HTML history file per doc) are proposed, not bugs: point at the
+- The companion file (`<name>.history.html`): `shared/companion.ts` (the log), `server/companion.ts` (the file) and
+  `web/viewer/` (the page in it).
+- Features listed in PLAN.md (edit/review modes) are proposed, not bugs: point at the
   plan item and leave the call to Dan.
 
 ## Review
 
 - Saves must stay minimal: unchanged blocks go back to disk byte for byte. A change to serialization needs a case in
   `tests/roundtrip.test.ts` or `tests/blocks.test.ts`.
-- Comment threads are kept forever, resolved ones included, in `<repo>/.comments/<path>.json`: nothing may prune,
-  drop or rewrite them in a way that loses a thread or its anchor.
+- Comment threads live in the doc's companion file, `<name>.history.html`. With history on they're kept forever,
+  resolved ones included. With it off, resolving a thread removes it, and nothing else may lose a thread or its
+  anchor. A doc whose user hasn't been asked yet keeps using `<repo>/.comments/<path>.json`, with every thread.
 - The server reads and writes any markdown file on the machine: `server/guard.ts` (Origin and Host checks) and the
   path rules in `server/files.ts` must not loosen, and it must listen on localhost only.
 - Text never leaves the machine: the editor has no feature that sends a doc anywhere.
@@ -35,7 +38,7 @@ that Dan labels `bug`; Dan writes and merges the PRs.
 ## Risk
 
 High risk: `server/guard.ts`, `server/files.ts` and `server/versions.ts` (which files can be read or written),
-`server/store.ts`, `server/history.ts` and `server/comments.ts` (stored history and threads, which must never be
+`server/store.ts`, `server/history.ts`, `server/comments.ts` and `server/companion.ts` (stored history and threads, which must never be
 lost), `server/assets.ts` (writes images beside docs), `server/inbox.ts` and `cli.ts` (messages into Claude sessions),
 `skills/` (instructions a Claude session follows), and the dependency
 files (`package.json`, `bun.lock`, `bunfig.toml`'s release-age floor).
@@ -49,7 +52,7 @@ files (`package.json`, `bun.lock`, `bunfig.toml`'s release-age floor).
   in the scratchpad when running the server, so the owner's running editor isn't disturbed.
 - To screenshot: copy `tests/fixtures/guide.md` (or a minimal doc that shows the bug) to the scratchpad, run
   `EDITOR_PORT=3171 EDITOR_DATA_DIR=<scratch>/data bun cli.ts open <scratch>/guide.md`, and open the printed URL in a
-  browser. Keep the doc outside the worktree: comments on a doc in a git repo are written to that repo's `.comments/`.
+  browser. Keep the doc outside the worktree: comments on a doc in a git repo are written to a file beside it.
 - **To try it** in the "Fix ready" comment: the doc content and steps in the editor that showed the problem.
 
 ## Ship

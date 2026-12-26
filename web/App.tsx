@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Commit,
+  Companion,
   Deliveries,
   FileInfo,
   OrphanedComments,
@@ -46,6 +47,7 @@ type Toast = {
   actions?: { label: string; run: () => void }[];
 };
 type History = {
+  companion: Companion | null;
   snapshots: Snapshot[];
   commits: Commit[];
   dirty: boolean;
@@ -581,6 +583,31 @@ export function App() {
       await handle.current?.replaceText(r.text, `Restored ${label}`);
       setCurrentText(r.text);
       toast({ text: `Restored ${label}` });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const keepHistory = async (on: boolean) => {
+    if (!file || !history?.companion) return;
+    const { file: name, resolved, versions } = history.companion;
+    const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+    const question = on
+      ? [
+          `Keep the full history of this file in ${name}? It records every comment and edit, to be committed to git with the file.`,
+          "That includes text you type and then delete, such as a pasted password or a harsh first draft. Removing it later means rewriting git history.",
+          versions ? `The ${some(versions, "version")} already on this computer will be added.` : "",
+        ]
+      : [
+          `Stop keeping history in ${name}? It will hold only open comments. The versions in it move to this computer.`,
+          resolved ? `${some(resolved, "resolved comment")} will be deleted.` : "",
+          "Anything already committed stays in git.",
+        ];
+    if (!confirm(question.filter(Boolean).join("\n\n"))) return;
+    try {
+      await handle.current?.flush();
+      await api("/api/companion", { path: file.path, history: on });
+      await refreshHistory();
     } catch (e) {
       fail(e);
     }
@@ -1431,6 +1458,9 @@ export function App() {
           </div>
           {panel === "history" && history && (
             <HistoryPanel
+              companion={history.companion}
+              companionUrl={`/api/companion/page?path=${encodeURIComponent(file?.path ?? "")}`}
+              onKeepHistory={(on) => void keepHistory(on)}
               snapshots={history.snapshots}
               commits={history.commits}
               baselineRef={baseline?.ref ?? null}

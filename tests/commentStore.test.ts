@@ -1,10 +1,11 @@
-// Comment threads live in the doc's repo, in .comments/<path>.json, so they're
-// committed with it, and docs outside a repo can't have any (server/comments.ts).
+// Comment threads live in the doc's companion file, so they're committed with it,
+// and docs outside a repo can't have any (server/comments.ts).
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CommentStore, formatForClaude } from "../server/comments";
+import { parseEvents, threadsOf } from "../shared/companion";
 import type { Anchor } from "../shared/types";
 
 const anchor: Anchor = { exact: "storage", prefix: "durable ", suffix: ".", start: 8 };
@@ -16,6 +17,8 @@ let outside: string;
 // The repo root for a doc, without running git: docs under `repo` are in it.
 const rootOf = (doc: string) => (doc.startsWith(`${repo}/`) ? repo : null);
 const make = () => new CommentStore(data, repo, rootOf);
+const companion = () => join(repo, "docs", "PLAN.history.html");
+const stored = () => threadsOf(parseEvents(readFileSync(companion(), "utf8")).events);
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "comments-"));
@@ -24,20 +27,17 @@ beforeEach(() => {
   outside = join(dir, "elsewhere");
   for (const d of [join(repo, "docs"), data, outside]) mkdirSync(d, { recursive: true });
   writeFileSync(join(repo, "docs", "PLAN.md"), "# Plan\n");
+  Bun.spawnSync(["git", "init", "-q"], { cwd: repo });
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("CommentStore", () => {
-  test("keeps a repo doc's threads in <repo>/.comments, by path in the repo", () => {
+  test("keeps a repo doc's threads in the companion file beside it", () => {
     const doc = join(repo, "docs", "PLAN.md");
     const t = make().createThread(doc, anchor, "Why durable?");
-    const file = join(repo, ".comments", "docs", "PLAN.md.json");
-    const stored = JSON.parse(readFileSync(file, "utf8"));
-    expect(stored.version).toBe(1);
-    expect(stored.path).toBe("docs/PLAN.md");
-    expect(stored.threads[0].id).toBe(t.id);
-    expect(stored.threads[0].path).toBeUndefined();
-    expect(readFileSync(file, "utf8").endsWith("}\n")).toBe(true);
+    expect(stored()).toEqual([{ ...t, path: "" }]);
+    expect(readFileSync(companion(), "utf8")).not.toContain(repo);
+    expect(existsSync(join(repo, ".comments"))).toBe(false);
   });
 
   test("a new server finds the threads by id and by doc", () => {
@@ -60,39 +60,41 @@ describe("CommentStore", () => {
     const doc = join(repo, "docs", "PLAN.md");
     const s = make();
     const t = s.createThread(doc, anchor, "first");
-    const file = join(repo, ".comments", "docs", "PLAN.md.json");
-    const stored = JSON.parse(readFileSync(file, "utf8"));
-    stored.threads[0].messages.push({ id: "m_x", author: "claude", body: "pulled", ts: "now" });
-    writeFileSync(file, JSON.stringify(stored));
-    const later = new Date(Date.now() + 5000);
-    utimesSync(file, later, later);
+    const line = JSON.stringify({
+      id: "m_x",
+      ts: "2099-01-01T00:00:00.000Z",
+      type: "message",
+      t: t.id,
+      by: "claude",
+      body: "pulled",
+    });
+    writeFileSync(companion(), readFileSync(companion(), "utf8").replace("\nnull\n", `\n${line},\nnull\n`));
     expect(s.getThread(t.id)?.messages.map((m) => m.body)).toEqual(["first", "pulled"]);
   });
 
-  test("replies, states and deletes are written through; deleting the last removes the file", () => {
+  test("replies are written through, and with history off a resolved or deleted thread is gone", () => {
     const doc = join(repo, "docs", "PLAN.md");
     const s = make();
     const t = s.createThread(doc, anchor, "q");
     s.addMessage(t.id, "claude", "a");
-    s.setState(t.id, "resolved");
-    const file = join(repo, ".comments", "docs", "PLAN.md.json");
-    const stored = JSON.parse(readFileSync(file, "utf8"));
-    expect(stored.threads[0].state).toBe("resolved");
-    expect(stored.threads[0].messages).toHaveLength(2);
-    s.deleteThread(t.id);
-    expect(existsSync(file)).toBe(false);
-    expect(existsSync(join(repo, ".comments"))).toBe(false);
+    expect(stored()[0].messages).toHaveLength(2);
+    expect(s.setState(t.id, "resolved")?.state).toBe("resolved");
+    const other = s.createThread(doc, anchor, "second");
+    s.deleteThread(other.id);
+    expect(s.threadsFor(doc)).toEqual([]);
+    expect(s.getThread(t.id)).toBeUndefined();
+    const text = readFileSync(companion(), "utf8");
+    expect(text).not.toContain('"body":"q"');
+    expect(text).not.toContain("second");
   });
 
   test("an unchanged anchor isn't rewritten", () => {
     const doc = join(repo, "docs", "PLAN.md");
     const s = make();
     const t = s.createThread(doc, anchor, "q");
-    const file = join(repo, ".comments", "docs", "PLAN.md.json");
-    const before = readFileSync(file, "utf8");
-    writeFileSync(file, before); // bump mtime so a rewrite would be visible as a re-read
+    const before = statSync(companion());
     s.updateAnchor(t.id, { ...anchor });
-    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(statSync(companion()).ino).toBe(before.ino); // a write replaces the file
   });
 
   test("a thumbs-up on a message is stored, and can be taken back", () => {
@@ -101,8 +103,7 @@ describe("CommentStore", () => {
     const t = s.createThread(doc, anchor, "Shall I remove it?", undefined, "claude");
     const m = t.messages[0].id;
     expect(s.react(t.id, m, true)?.message.reaction).toBe("up");
-    const file = join(repo, ".comments", "docs", "PLAN.md.json");
-    expect(JSON.parse(readFileSync(file, "utf8")).threads[0].messages[0].reaction).toBe("up");
+    expect(stored()[0].messages[0].reaction).toBe("up");
     expect(s.react(t.id, m, false)?.message.reaction).toBeUndefined();
     expect(s.react(t.id, "m_missing", true)).toBeUndefined();
   });

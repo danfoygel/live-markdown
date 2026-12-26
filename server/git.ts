@@ -16,7 +16,7 @@ export function fileCommits(absPath: string, limit = 40): Commit[] {
       "--follow",
       `-${limit}`,
       "--name-only",
-      "--format=%x1e%H%x00%h%x00%s%x00%cr%x00%an",
+      "--format=%x1e%H%x00%h%x00%s%x00%cr%x00%an%x00%cI",
       "--",
       rel,
     ],
@@ -29,9 +29,9 @@ export function fileCommits(absPath: string, limit = 40): Commit[] {
     .filter((c) => c.trim())
     .map((chunk) => {
       const [header, ...rest] = chunk.split("\n");
-      const [hash, short, subject, when, author] = header.split("\0");
+      const [hash, short, subject, when, author, at] = header.split("\0");
       const path = rest.map((l) => l.trim()).find(Boolean) ?? rel;
-      return { hash, short, subject, when, author, path };
+      return { hash, short, subject, when, author, at: new Date(at).toISOString(), path };
     });
 }
 
@@ -97,4 +97,12 @@ export function isDirty(absPath: string): boolean {
     cwd: root,
   });
   return r.success && r.stdout.toString().trim() !== "";
+}
+
+/** The commit checked out in the file's repo, or null before the first one. */
+export function headCommit(absPath: string): string | null {
+  const root = repoRootOf(absPath);
+  if (!root) return null;
+  const r = Bun.spawnSync(["git", "rev-parse", "--verify", "-q", "HEAD"], { cwd: root });
+  return r.success ? r.stdout.toString().trim() : null;
 }
