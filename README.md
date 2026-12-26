@@ -147,7 +147,8 @@ watching, and how many comments are waiting.
     delete, and removing it later means rewriting git history.
 
   Claude asks which you want the first time it opens a doc, and the editor's History panel can
-  change it.
+  change it. Full history starts only once you confirm it in the editor, which also asks whether
+  to add versions saved before then.
 - To read a companion file, open it in a browser. It shows a timeline of comments, edits and
   commits, what each edit changed, and the doc as it was at any point, with no server or network.
   GitHub shows it as source, so download it first, or use an extension that renders HTML files.

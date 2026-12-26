@@ -14,6 +14,7 @@ import { FindBar, type FindRequest, type FindStatus } from "./components/FindBar
 import { Palette, type PaletteItem } from "./components/Palette";
 import { RawEditor, type RawHandle } from "./components/RawEditor";
 import { WordCount } from "./components/WordCount";
+import { KeepHistoryDialog } from "./components/KeepHistory";
 import { ClaudePill, EditDelivery, HistoryPanel } from "./components/Panels";
 import { ago, DeliveryContext } from "./components/Threads";
 import { changeCount, DiffView, type DiffHandle } from "./diff/DiffView";
@@ -154,6 +155,7 @@ export function App() {
     repo: [],
   });
   const [history, setHistory] = useState<History | null>(null);
+  const [askHistory, setAskHistory] = useState(false);
   const titles = useMemo(() => commitTitles(history?.commits ?? []), [history?.commits]);
   const [baseline, setBaseline] = useState<Baseline | null>(initialUrl.base);
   const [baselineText, setBaselineText] = useState<string | null>(null);
@@ -255,6 +257,8 @@ export function App() {
     }
     let cancelled = false;
     setLoadError(null);
+    setAskHistory(false);
+    setHistory(null);
     setOrphans([]);
     setDeliveries(NO_DELIVERIES);
     (async () => {
@@ -588,29 +592,37 @@ export function App() {
     }
   };
 
-  const keepHistory = async (on: boolean) => {
-    if (!file || !history?.companion) return;
-    const { file: name, resolved, versions } = history.companion;
-    const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-    const question = on
-      ? [
-          `Keep the full history of this file in ${name}? It records every comment and edit, to be committed to git with the file.`,
-          "That includes text you type and then delete, such as a pasted password or a harsh first draft. Removing it later means rewriting git history.",
-          versions ? `The ${some(versions, "version")} already on this computer will be added.` : "",
-        ]
-      : [
-          `Stop keeping history in ${name}? It will hold only open comments. The versions in it move to this computer.`,
-          resolved ? `${some(resolved, "resolved comment")} will be deleted.` : "",
-          "Anything already committed stays in git.",
-        ];
-    if (!confirm(question.filter(Boolean).join("\n\n"))) return;
+  const setKeepHistory = async (on: boolean, versions?: boolean) => {
+    if (!file) return;
+    setAskHistory(false);
     try {
       await handle.current?.flush();
-      await api("/api/companion", { path: file.path, history: on });
+      await api("/api/companion", { path: file.path, history: on, versions });
       await refreshHistory();
+      if (on) toast({ text: "Keeping the full history of this file" });
     } catch (e) {
       fail(e);
     }
+  };
+  // What's typed is saved first, so the count of earlier versions is right.
+  const startHistory = async () => {
+    try {
+      await handle.current?.flush();
+      await refreshHistory();
+      setAskHistory(true);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const stopHistory = () => {
+    if (!history?.companion) return;
+    const { file: name, resolved } = history.companion;
+    const question = [
+      `Stop keeping history in ${name}? It will hold only open comments. The versions in it move to this computer.`,
+      resolved ? `${resolved} resolved comment${resolved === 1 ? "" : "s"} will be deleted.` : "",
+      "Anything already committed stays in git.",
+    ];
+    if (confirm(question.filter(Boolean).join("\n\n"))) void setKeepHistory(false);
   };
 
   const undoHunk = async (next: string) => {
@@ -1354,6 +1366,21 @@ export function App() {
           </div>
         )}
 
+        {file && history?.companion?.requested && (
+          <div className="moved-bar">
+            <span>You told Claude to keep this file's full history. Confirm it here to start.</span>
+            <button className="btn small" onClick={() => void startHistory()}>
+              Review
+            </button>
+            <button
+              className="btn ghost small"
+              onClick={() => void api("/api/companion/dismiss", { path: file.path }).catch(fail)}
+            >
+              Not now
+            </button>
+          </div>
+        )}
+
         <div className="content">
           <div className="doc-area">
             {find && (
@@ -1460,7 +1487,7 @@ export function App() {
             <HistoryPanel
               companion={history.companion}
               companionUrl={`/api/companion/page?path=${encodeURIComponent(file?.path ?? "")}`}
-              onKeepHistory={(on) => void keepHistory(on)}
+              onKeepHistory={(on) => (on ? void startHistory() : stopHistory())}
               snapshots={history.snapshots}
               commits={history.commits}
               baselineRef={baseline?.ref ?? null}
@@ -1474,6 +1501,13 @@ export function App() {
         </div>
       </main>
 
+      {askHistory && history?.companion && (
+        <KeepHistoryDialog
+          companion={history.companion}
+          onKeep={(versions) => void setKeepHistory(true, versions)}
+          onCancel={() => setAskHistory(false)}
+        />
+      )}
       {palette === "commands" && (
         <Palette
           items={commandItems}

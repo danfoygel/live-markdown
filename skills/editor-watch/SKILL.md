@@ -67,11 +67,12 @@ Ask with the AskUserQuestion tool if you have it, and always include the warning
 > as a pasted password or a harsh first draft. Removing it later means rewriting git history.**
 > If not, the file holds only open comments, and a resolved comment is deleted.
 
-`open` prints two numbers under its line when they apply. Put them in the question: how many
-saved versions a yes would add, and how many resolved threads a no would delete.
+If `open` says how many resolved threads a no would delete, put that number in the question.
 
-Then run `$EDITOR_CLI history <file.md> on` or `off`. The answer is remembered in the file, so
-this comes up once per doc. Never answer for the user: without a clear yes or no, leave it unset
+Then run `$EDITOR_CLI history <file.md> on` or `off`. A no takes effect at once. A yes doesn't: a
+bar above the doc asks the user to confirm it in the editor, which also asks whether to add
+versions saved before now. Tell them so, and make sure the doc is open for them. The answer is
+remembered in the file, so this comes up once per doc. Never answer for the user: without a clear yes or no, leave it unset
 and everything keeps working as it is. They can change it in the editor's History panel.
 
 When the file holds your revision of text the user already wrote, open it on the diff from

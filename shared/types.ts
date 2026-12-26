@@ -109,8 +109,10 @@ export type Companion = {
   exists: boolean;
   /** Resolved threads that saying no to history would remove */
   resolved: number;
-  /** Versions saved on this machine that saying yes would add */
+  /** Versions saved on this machine before the current one, which a yes can add */
   versions: number;
+  /** Claude passed on a yes, which counts once the user confirms it in the editor */
+  requested: boolean;
 };
 
 /** A comments file whose doc is gone, offered to a doc that has no comments. */

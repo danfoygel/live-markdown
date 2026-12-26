@@ -75,11 +75,30 @@ test("nothing is written beside a doc for opening or editing it, before the user
   await call(`/api/file?${q()}`);
   await save("one two\n");
   expect(existsSync(file)).toBe(false);
-  expect((await history()).companion).toMatchObject({ history: null, exists: false, versions: 2 });
+  expect((await history()).companion).toMatchObject({ history: null, exists: false, versions: 1 });
 });
 
-test("a yes takes the local versions in, then records one edit per flush", async () => {
-  await call("/api/companion", { path: doc, history: true });
+test("a yes passed on by Claude only asks the user, who can dismiss it", async () => {
+  const cli = () =>
+    fetch(`${BASE}/api/companion`, { method: "POST", body: JSON.stringify({ path: doc, history: true }) });
+  expect((await cli()).ok).toBe(true);
+  expect((await history()).companion).toMatchObject({ history: null, requested: true });
+  expect(existsSync(file)).toBe(false);
+  await call("/api/companion/dismiss", { path: doc });
+  expect((await history()).companion.requested).toBe(false);
+  await cli();
+});
+
+test("a yes has to say whether earlier versions go in, and can leave them out", async () => {
+  expect(call("/api/companion", { path: doc, history: true })).rejects.toThrow("earlier versions");
+  await call("/api/companion", { path: doc, history: true, versions: false });
+  expect((await history()).companion).toMatchObject({ history: true, requested: false });
+  expect(edits().map((e) => e.text)).toEqual(["one two\n"]);
+  await call("/api/companion", { path: doc, history: false });
+});
+
+test("earlier versions go in when asked for, then one edit is recorded per flush", async () => {
+  await call("/api/companion", { path: doc, history: true, versions: true });
   expect(edits()).toHaveLength(2);
   await save("one two th\n");
   await save("one two three\n");

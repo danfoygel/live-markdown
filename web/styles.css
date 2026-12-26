@@ -568,6 +568,32 @@ kbd {
   padding-top: 12vh;
 }
 
+.dialog {
+  width: min(460px, 92vw);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 20px;
+  font-size: 14px;
+  outline: none;
+}
+.dialog h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.dialog p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
 .palette {
   width: min(620px, 92vw);
   background: var(--bg);

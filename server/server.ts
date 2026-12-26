@@ -437,8 +437,10 @@ async function api(req: Request, url: URL): Promise<Response> {
     });
   }
 
-  // Whether the doc's companion file keeps history. The user decides: in the
-  // History drawer, or by answering Claude, which passes it on (cli.ts `history`).
+  // Whether the doc's companion file keeps history. The user decides, and a yes
+  // counts only from the editor page (browsers always send Origin), since it
+  // puts everything typed into git. One given to Claude (cli.ts `history`)
+  // shows in the editor for the user to confirm.
   if (p === "/api/companion" && method === "GET") {
     const path = pathParam(url);
     if (!path) return bad("not a markdown path");
@@ -446,14 +448,32 @@ async function api(req: Request, url: URL): Promise<Response> {
   }
 
   if (p === "/api/companion" && method === "POST") {
-    const b = await body<{ path: string; history: boolean }>(req);
+    const b = await body<{ path: string; history: boolean; versions?: boolean }>(req);
     const path = resolvePath(String(b.path ?? ""));
     if (!path || !existsSync(path)) return bad("no such markdown file", 404);
     if (typeof b.history !== "boolean") return bad("history must be true or false");
-    history.setHistory(path, b.history);
+    const c = history.companionOf(path);
+    if (!c) return bad("History in a companion file needs a git repo.");
+    if (b.history && !req.headers.get("origin")) {
+      history.requestHistory(path);
+      broadcast({ type: "history", path });
+      return json({ companion: history.companionOf(path) });
+    }
+    if (b.history && c.versions && typeof b.versions !== "boolean")
+      return bad("say whether to add the earlier versions");
+    history.setHistory(path, b.history, b.versions);
     broadcastThreads(path);
     broadcast({ type: "history", path });
     return json({ companion: history.companionOf(path) });
+  }
+
+  // The user dismissed the yes Claude passed on.
+  if (p === "/api/companion/dismiss" && method === "POST") {
+    const path = resolvePath(String((await body<{ path: string }>(req)).path ?? ""));
+    if (!path) return bad("not a markdown path");
+    history.dropRequest(path);
+    broadcast({ type: "history", path });
+    return json({ ok: true });
   }
 
   // The companion file as a page. It can come from anyone who can push to the

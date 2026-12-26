@@ -184,16 +184,18 @@ function snapshots(absPath: string): Snapshot[] {
 }
 
 /**
- * Turns the doc's committed history on or off. On takes the versions saved on
- * this machine into the companion file; off puts the file's back here.
+ * Turns the doc's committed history on or off. On starts from the doc as it is,
+ * after the versions saved on this machine if `earlier`; off puts the file's
+ * back here.
  */
-export function setHistory(absPath: string, on: boolean): void {
+export function setHistory(absPath: string, on: boolean, earlier = false): void {
+  requested.delete(absPath);
   settle(absPath);
   const place = recordedIn(absPath);
   if (on && !place) {
     const h = load(absPath);
     let events: LogEvent[] = [];
-    for (const s of h.snapshots) {
+    for (const s of earlier ? h.snapshots : []) {
       const text = h.texts[s.hash];
       if (text === undefined) continue;
       const { id, ts, author: by, hash, label } = s;
@@ -223,9 +225,25 @@ export function setHistory(absPath: string, on: boolean): void {
       h.texts[e.hash] = text;
     }
     h.snapshots.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    // The version history started from is also the last one saved here before it.
+    h.snapshots = h.snapshots.filter((s, i) => s.hash !== h.snapshots[i - 1]?.hash);
     save(absPath, h);
     comments.setHistory(absPath, false);
   } else comments.setHistory(absPath, on);
+}
+
+// Docs whose user told Claude yes, and hasn't confirmed it in the editor yet.
+const requested = new Set<string>();
+
+export function requestHistory(absPath: string): void {
+  if (companionOf(absPath)?.history !== true) requested.add(absPath);
+}
+
+export const dropRequest = (absPath: string) => requested.delete(absPath);
+
+function earlierVersions(absPath: string): number {
+  const s = load(absPath).snapshots;
+  return s.length - (s.at(-1)?.hash === readInfo(absPath).hash ? 1 : 0);
 }
 
 /** What the doc's companion file holds and what changing that would do; null outside a repo. */
@@ -236,7 +254,8 @@ export function companionOf(absPath: string): Companion | null {
   return {
     ...c,
     exists: readCompanion(place.file) !== null,
-    versions: c.history ? 0 : load(absPath).snapshots.length,
+    versions: c.history ? 0 : earlierVersions(absPath),
+    requested: requested.has(absPath),
   };
 }
 

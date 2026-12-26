@@ -83,6 +83,8 @@ Three layers cover it:
   2026-12-24). To read one on GitHub, use the Chrome extension
   [GitHub Local HTML Preview](https://chromewebstore.google.com/detail/github-local-html-preview/dbabdphgaamgcibbfjaldmhnikccjnih),
   which Dan confirmed works in a private repo, or download the file.
+- Full history starts only when the user confirms it in the editor, even if they told Claude yes.
+  Adding versions from before then is a separate question.
 - A companion file has no size cap. If one grows too large, the options are to drop the steps
   between commits for old edits, or to start a new file each year.
 - Claude's replies in threads are short by default, whatever the length of the comment.

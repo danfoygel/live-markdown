@@ -126,8 +126,7 @@ const watchUrl = (file: string | null) =>
 // This puts the numbers for that question in front of Claude (editor-watch skill).
 function historyQuestion(c: Companion, file: string): string {
   const facts = [
-    c.versions &&
-      `Yes would also add the ${plural(c.versions, "version")} already saved on this machine.`,
+    "The user confirms a yes in the editor, which also asks about versions from before now.",
     c.resolved && `No would delete its ${plural(c.resolved, "resolved thread")}.`,
   ].filter(Boolean);
   return [
@@ -293,6 +292,10 @@ async function main(argv: string[]): Promise<number> {
         answer ? { body: { path, history: answer === "on" } } : undefined,
       );
       if (!c) console.log("This file isn't in a git repo, so it has no companion file.");
+      else if (c.requested)
+        console.log(
+          `Not on yet: the user has to confirm it in the editor, in the bar above the doc. If it isn't open, open ${path} for them.`,
+        );
       else if (c.history === null) console.log(historyQuestion(c, path));
       else
         console.log(
