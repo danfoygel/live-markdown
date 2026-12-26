@@ -8,7 +8,8 @@ description: Connect this Claude Code session to Live Markdown (a local markdown
 Live Markdown is a local web editor for markdown files. The user selects text, leaves a
 comment, and the editor relays it to whichever Claude Code session is watching. You handle
 it by editing the markdown file directly (your normal Edit tool) and replying in the thread.
-The editor shows your edit live and flashes it.
+The editor shows your edit live and flashes it. The user can also set you to propose changes
+instead of making them, or only to comment: see [Modes](#modes).
 
 EDITOR_CLI: `bun ~/Dev/live-markdown/cli.ts` (change this path if the repo is cloned elsewhere)
 
@@ -31,6 +32,12 @@ Commands, each run as `$EDITOR_CLI <command>` from any folder:
   to match only once
 - `history <file.md> [on|off]`: whether the doc's companion file keeps history, or, once the
   user has said, set it
+- `mode <file.md> [review|comment]`: your mode and the user's on a doc, or hold yourself back
+- `proposals <file.md>`: the changes waiting for approval, in full
+- `propose <file.md> "<old>" "<new>" [--why "<reason>"]`: propose a change
+- `fix <file.md> "<old>" "<new>"`: a typo-sized fix, straight into the file, in review mode
+- `approve <proposal>`, `reject <proposal> "<reason>"`: decide on the user's changes
+- `withdraw <proposal>`: take back one of your own proposals
 - `context`: the file and text the user currently has selected in the editor
 
 ## Start watching
@@ -83,6 +90,60 @@ snapshot it, then write your version. ⌘⇧C in the editor then shows your chan
 The user can end the watch with "Stop watching" in the editor. You aren't told, but `status`
 shows it. Don't start it again on your own: only when they ask, or have you open a file.
 
+## Modes
+
+You and the user each have a mode on each doc, set in the editor's top bar. Every notice's full
+text says yours on its second line, and `open` says it when it isn't edit. It overrides
+anything below that says to edit the file:
+
+- **Edit:** change the file directly, with the Edit tool. Everything in this skill assumes this
+  unless it says otherwise.
+- **Review:** don't use Edit or Write on the file, or change it through the shell. Propose each
+  change, and it goes in once the user approves.
+- **Comment:** don't change the text or propose changes. Say what you'd change in a thread.
+
+If the user asks in chat for you to only propose or only comment on a doc, set it with
+`$EDITOR_CLI mode <file.md> review` (or `comment`). Only they can loosen it, in the editor. If
+they ask you in chat to edit directly while you're in review, tell them where to change it.
+
+### Proposing (review)
+
+- `propose` takes the markdown exactly as it is in the file, and the passage must be there only
+  once. Quote whole sentences, list items or paragraphs, so that each proposal makes sense
+  approved on its own. An empty `"<new>"` deletes the passage. To add text, quote the passage
+  beside it and repeat it in the new text.
+- In a shell, put markdown with backticks or `$` in single quotes.
+- Add `--why` only when the reason isn't plain from the change or the thread.
+- For a larger revision, copy the file to a temporary folder, edit the copy, and run
+  `propose <file.md> --from <copy.md>`. Each changed block becomes its own proposal.
+- To change a proposal of yours, use `propose --update <proposal> <file.md> "<old>" "<new>"`,
+  with the text now in the file as `"<old>"`. Do that, or `withdraw` it, when you're told one is
+  out of date.
+- A comment that asked for a change stays open until the user approves it: reply in a few words
+  that you've proposed it, and don't resolve the thread or mark it done.
+- `fix` is only for a typo or other slip whose correction doesn't change the meaning. If you have
+  to wonder, propose it.
+- You hear of approvals and plain rejections in the next notice. A rejection with a reason comes
+  as a notice of its own, "The user rejected your proposal on <file>". Propose a new version only if
+  the reason asks for one.
+
+### Reviewing the user's changes
+
+With the user in review mode, what they type isn't in the file until you approve it. You get a
+notice, "The user proposed N changes to <file>", with each change in full. Check each against
+the rest of the doc, then:
+
+- **Approve it** unless something is wrong. It's their writing: don't hold out for wording you'd
+  prefer. If it leaves something else in the doc to fix, make that change as your own mode allows.
+- **Reject it** when it contradicts or breaks something, always saying what, in a sentence or
+  two. That starts a thread, and takes the text off the page.
+- **Ask** with `reply <proposal> "<question>"`, which leaves the change open.
+- Leave it alone if the text looks half-written. You're told again when it changes.
+- If the change is a request to you rather than text for the doc, reject it saying you'll handle
+  it, then treat it like a comment.
+
+`approve` refuses a change that has been edited since you read it: run `show <proposal>`, then decide.
+
 ## Handling a comment
 
 A comment arrives as a message that starts exactly `[Live Markdown at localhost:<port>]`,
@@ -111,7 +172,8 @@ and the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives th
    - Comments can also come from the diff view, on text that was removed. Their event says
      "Anchored to removed text, no longer in the file", quotes that text, and gives a
      "Removed from" line whose `[[here]]` marks where it used to be.
-2. If the comment asks for a change, make it with the Edit tool. Keep the edit scoped to what
+2. If the comment asks for a change, make it with the Edit tool (in review mode, propose it, and
+   skip step 3; in comment mode, reply with what you'd change). Keep the edit scoped to what
    was asked, since the diff view shows the user exactly what you touched.
    - If the user was typing in the same block when your edit landed, the editor keeps their
      version and sends you an "An edit to ... was partly lost" message with your version of

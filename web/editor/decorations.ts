@@ -8,6 +8,9 @@ import { DecorationSet } from "@tiptap/pm/view";
 
 export const commentKey = new PluginKey<DecorationSet>("comments");
 export const flashKey = new PluginKey<DecorationSet>("flash");
+// Proposed changes: Claude's, and the user's own while they wait.
+export const claudesKey = new PluginKey<DecorationSet>("claudes");
+export const mineKey = new PluginKey<DecorationSet>("mine");
 export const findKey = new PluginKey<DecorationSet>("find");
 
 function layer(key: PluginKey<DecorationSet>): Plugin {
@@ -29,9 +32,21 @@ function layer(key: PluginKey<DecorationSet>): Plugin {
   });
 }
 
+/** In comment mode the text can't be changed, by any route but a change to the file. */
+export const lockKey = new PluginKey<boolean>("lock");
+const lock = new Plugin<boolean>({
+  key: lockKey,
+  state: {
+    init: () => false,
+    apply: (tr, locked) => (tr.getMeta(lockKey) as boolean | undefined) ?? locked,
+  },
+  filterTransaction: (tr, state) =>
+    !tr.docChanged || Boolean(tr.getMeta("external")) || !lockKey.getState(state),
+});
+
 export const DecorationLayers = Extension.create({
   name: "decorationLayers",
   addProseMirrorPlugins() {
-    return [layer(commentKey), layer(flashKey), layer(findKey)];
+    return [layer(claudesKey), layer(mineKey), layer(commentKey), layer(flashKey), layer(findKey), lock];
   },
 });

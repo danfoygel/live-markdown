@@ -13,6 +13,14 @@ export type Counts = {
   claudeDone: number
   claudeResolved: number
   claudeThreads: number
+  // Edit and review modes: the user's proposals sent, Claude's they turned
+  // down, new modes for Claude, and what Claude did about proposals.
+  proposed: number
+  rejected: number
+  modes: number
+  claudeProposed: number
+  claudeApproved: number
+  claudeRejected: number
 }
 
 export type Run = {

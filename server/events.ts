@@ -17,6 +17,8 @@ export type EditorEvent = {
   at: string;
   /** The thread it's about, for a comment, a reply or a thumbs-up */
   thread?: string;
+  /** The proposals it's about */
+  proposals?: string[];
   /** It's the user's direct edits */
   edit?: boolean;
   /** When a session's inbox took the notice */
@@ -26,7 +28,7 @@ export type EditorEvent = {
 };
 
 /** What an event is about, for the editor's sent and seen marks. */
-export type EventAbout = Pick<EditorEvent, "thread" | "edit">;
+export type EventAbout = Pick<EditorEvent, "thread" | "proposals" | "edit">;
 
 const MAX = 200;
 
@@ -66,9 +68,11 @@ export class EventLog {
     return true;
   }
 
-  /** Claude acted on a thread, so it has seen what was sent about it. */
-  seenThread(thread: string): boolean {
-    const unseen = this.list.filter((e) => e.thread === thread && e.sentAt && !e.seenAt);
+  /** Claude acted on a thread or proposal, so it has seen what was sent about it. */
+  seenThread(id: string): boolean {
+    const unseen = this.list.filter(
+      (e) => (e.thread === id || e.proposals?.includes(id)) && e.sentAt && !e.seenAt,
+    );
     return unseen.filter((e) => this.seen(e.id)).length > 0;
   }
 
@@ -85,6 +89,7 @@ export class EventLog {
     let edit: Delivery | null = null;
     for (const e of sent) {
       if (e.thread) threads[e.thread] = mark(e);
+      for (const id of e.proposals ?? []) threads[id] = mark(e);
       if (e.edit) edit = mark(e);
     }
     const lastSeen = sent.findLastIndex((e) => e.seenAt);

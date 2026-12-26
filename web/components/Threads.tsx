@@ -206,7 +206,7 @@ function Composer(props: {
 
 // Small avatars beside the author names: a person for you, the Claude
 // spark for Claude.
-function PersonIcon() {
+export function PersonIcon() {
   return (
     <span className="avatar you" aria-hidden="true">
       <svg viewBox="0 0 16 16" width="10" height="10">
@@ -217,7 +217,7 @@ function PersonIcon() {
   );
 }
 
-function ClaudeIcon() {
+export function ClaudeIcon() {
   return (
     <span className="avatar claude" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="14" height="14">

@@ -3,7 +3,7 @@
 // same text from the markdown file with the editor's own parser and schema,
 // and anchors the quote in it the way a selection in the editor would be.
 
-import { makeAnchor } from "../web/editor/anchor";
+import { makeAnchor, makePointAnchor } from "../web/editor/anchor";
 import { plainText } from "../web/editor/plaintext";
 import { parseDocument } from "../web/markdown/model";
 import { editorSchema } from "../web/markdown/schema";
@@ -57,4 +57,21 @@ export function anchorForQuote(markdown: string, quote: string): { anchor: Ancho
     error:
       "the quote isn't in the document. Quote a passage exactly as it reads, from within one paragraph, heading or list item",
   };
+}
+
+/**
+ * An anchor for a thread about a proposal: the rendered text of `source`,
+ * which is at `offset` in the markdown, or where it would be if it's gone.
+ */
+export function anchorNear(markdown: string, source: string, offset: number): Anchor {
+  const text = renderedText(markdown);
+  const pt = { text, segs: [] };
+  const near = renderedText(markdown.slice(0, offset)).length;
+  const quote = renderedText(source.trim()).split("\n\n")[0].trim();
+  const at = quote ? occurrences(text, quote) : [];
+  if (at.length) {
+    const from = at.reduce((a, b) => (Math.abs(b - near) < Math.abs(a - near) ? b : a));
+    return makeAnchor(pt, from, from + quote.length);
+  }
+  return makePointAnchor(pt, Math.min(near, text.length), quote);
 }

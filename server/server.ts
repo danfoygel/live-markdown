@@ -10,12 +10,13 @@
 import type { ServerWebSocket } from "bun";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
-import type { Anchor, Author, OrphanedComments, ServerEvent, Thread } from "../shared/types";
+import type { Anchor, Author, Mode, OrphanedComments, Party, Proposal, ServerEvent, Thread } from "../shared/types";
 import app from "../web/index.html";
 import { IMAGE_TYPES, MAX_ASSET_BYTES, resolveAsset, saveAsset } from "./assets";
 import * as comments from "./comments";
 import { CompanionError, placeOf } from "./companion";
 import {
+  checkNow,
   readInfo,
   recentFiles,
   nearFiles,
@@ -24,7 +25,6 @@ import {
   setExternalChangeHandler,
   touchRecent,
   watch,
-  writeIfUnchanged,
   displayPath,
   urlPath,
 } from "./files";
@@ -34,7 +34,8 @@ import { fileCommits, isDirty } from "./git";
 import * as history from "./history";
 import { originGuard } from "./guard";
 import { socketIdentity, Watchers } from "./inbox";
-import { anchorForQuote, quotesFrom, renderedText } from "./quoteAnchor";
+import { anchorForQuote, anchorNear, quotesFrom, renderedText } from "./quoteAnchor";
+import * as review from "./review";
 import { DATA_DIR, EDITOR_DIR, PORT } from "./store";
 import { versionText } from "./versions";
 
@@ -108,7 +109,45 @@ function broadcastClaude(): void {
 // With a `summary`, an inbox gets only that and the command for the full text,
 // stored as one event however many sessions are tried. A Monitor still gets
 // the full text: its events show in a tool's output, not as chat cards.
+//
+// Each one says which mode Claude is in, and anything it missed about its
+// proposals, right after the first line: a Monitor cuts long texts off.
 async function sendToClaude(
+  path: string,
+  message: string,
+  summary?: string,
+  about?: EventAbout,
+): Promise<boolean> {
+  const told = [...(notes.get(path) ?? [])];
+  const [head, ...rest] = message.split("\n");
+  const text = [head, review.modeLine(path, CLI), ...told, ...waitingNote(path, about), ...rest].join("\n");
+  const ok = await sendText(path, text, summary, about);
+  if (ok) notes.set(path, (notes.get(path) ?? []).filter((n) => !told.includes(n)));
+  return ok;
+}
+
+// What became of Claude's proposals since it last heard. An approval isn't
+// worth a message of its own, so it goes along with the next one.
+const notes = new Map<string, string[]>();
+const addNote = (path: string, note: string) => notes.set(path, [...(notes.get(path) ?? []), note]);
+
+function noteStale(path: string, stale: Proposal[]): void {
+  for (const p of stale)
+    addNote(
+      path,
+      `Your proposal ${p.id} is out of date: its passage has changed, so the user can't approve it. Read it with \`${CLI} show ${p.id}\`, then update it (\`${CLI} propose --update ${p.id} ${path} "<old>" "<new>"\`) or withdraw it (\`${CLI} withdraw ${p.id}\`).`,
+    );
+}
+
+// Claude reads the file, which doesn't have the user's pending changes.
+function waitingNote(path: string, about?: EventAbout): string[] {
+  const mine = review.openProposals(path).filter((p) => p.by === "you" && !about?.proposals?.includes(p.id));
+  return mine.length
+    ? [`The user also has ${mine.length} change${mine.length === 1 ? "" : "s"} waiting for approval, which the editor shows and the file doesn't have: \`${CLI} proposals ${path}\`.`]
+    : [];
+}
+
+async function sendText(
   path: string,
   text: string,
   summary?: string,
@@ -213,12 +252,103 @@ const edits = new EditNotifier({
     ),
 });
 
+function broadcastReview(path: string, news?: string): void {
+  broadcast({ type: "review", path, review: review.reviewState(path), ...(news ? { news } : {}) });
+}
+
+/** The tabs get what the editor shows, which can change without the file changing. */
+function broadcastFile(path: string, author: Author, snapshot?: string, quiet = true): void {
+  const { text, hash } = review.editorInfo(path);
+  broadcast({ type: "file", path, text, hash, author, snapshot, quiet });
+}
+
+// Each file's text as last seen here, to tell what a change on disk changed.
+const lastText = new Map<string, string>();
+
+/** Records a write this server made for a proposal, a small fix or an undo. */
+function wrote(path: string, w: review.Written, author: Author, label: string): void {
+  history.addSnapshot(path, w.text, w.hash, author, label);
+  edits.otherChanged(path, w.text);
+  lastText.set(path, w.text);
+  noteStale(path, w.stale);
+  broadcast({ type: "history", path });
+}
+
+// The user's proposals go to Claude as their direct edits do: when they move on
+// from the paragraph, or after a pause. Marked told before the send is awaited,
+// as in deliver().
+const proposalTimers = new Map<string, ReturnType<typeof setTimeout>>();
+async function sendProposals(path: string): Promise<boolean> {
+  clearTimeout(proposalTimers.get(path));
+  proposalTimers.delete(path);
+  const ps = watched(path) ? review.untold(path) : [];
+  if (!ps.length) return false;
+  const display = displayPath(path);
+  review.setTold(path, ps, review.versionOf);
+  const ok = await sendToClaude(
+    path,
+    review.formatProposalsForClaude(path, display, ps, CLI),
+    `The user proposed ${ps.length === 1 ? "a change" : `${ps.length} changes`} to ${display}: ${preview((ps[0].after || ps[0].before).trim())}`,
+    { proposals: ps.map((p) => p.id) },
+  );
+  if (!ok) review.setTold(path, ps, (p) => p.told);
+  broadcastReview(path);
+  return ok;
+}
+function sendProposalsLater(path: string): void {
+  clearTimeout(proposalTimers.get(path));
+  const wait = envMs("EDITOR_EDIT_QUIET_MS", 120_000);
+  if (wait) proposalTimers.set(path, setTimeout(() => void sendProposals(path), wait));
+}
+const sendWaitingProposals = (file: string | null) =>
+  Promise.all((file ? [file] : comments.docs()).filter((d) => existsSync(d)).map(sendProposals));
+
+// A new mode for Claude is worth telling it of once the user has settled on one.
+const modeTimers = new Map<string, { t: ReturnType<typeof setTimeout>; was: Mode }>();
+function modeChanged(path: string, was: Mode): void {
+  const pending = modeTimers.get(path);
+  clearTimeout(pending?.t);
+  const before = pending?.was ?? was;
+  const t = setTimeout(() => {
+    modeTimers.delete(path);
+    const now = review.modes(path).claude;
+    if (now === before) return;
+    const display = displayPath(path);
+    void sendToClaude(path, review.formatModeForClaude(path, display), `The user set your mode on ${display} to ${now}`);
+  }, envMs("EDITOR_MODE_SETTLE_MS", 2_000));
+  modeTimers.set(path, { t, was: before });
+}
+
+/** Starts a thread from Claude about one of the user's proposals. */
+function threadOn(path: string, p: Proposal, source: string, message: string): Thread {
+  const shown = review.editorInfo(path).text;
+  const at = review.reviewState(path).proposals.find((x) => x.id === p.id)?.at ?? p.start;
+  return comments.createThread(
+    path,
+    anchorNear(shown, source, at),
+    message,
+    history.latestSnapshot(path)?.id,
+    "claude",
+  );
+}
+
 function pendingThreads(file: string | null): Thread[] {
   return comments.allThreads().filter((t) => t.state === "waiting" && (!file || t.path === file));
 }
 
 setExternalChangeHandler((path, text, hash) => {
+  const was = lastText.get(path);
+  const before = history.latestSnapshot(path)?.id ?? null;
+  lastText.set(path, text);
   edits.otherChanged(path, text);
+  try {
+    if (was !== undefined) {
+      noteStale(path, review.fileChanged(path, was, text));
+      if (review.modes(path).claude !== "edit") review.noteOutside(path, was, text, before);
+    }
+  } catch (e) {
+    console.error(`proposals on ${path} not updated: ${e instanceof Error ? e.message : e}`);
+  }
   const author: Author = watched(path) ? "claude" : "external";
   const snap = history.addSnapshot(
     path,
@@ -227,7 +357,8 @@ setExternalChangeHandler((path, text, hash) => {
     author,
     author === "claude" ? "Claude edit" : "Edited outside",
   );
-  broadcast({ type: "file", path, text, hash, author, snapshot: snap.id });
+  broadcastFile(path, author, snap.id, false);
+  broadcastReview(path);
   broadcast({ type: "history", path });
 });
 
@@ -243,8 +374,10 @@ function pathParam(url: URL): string | null {
 }
 
 function openFile(path: string) {
+  checkNow(path);
   const info = readInfo(path);
   watch(path, info.hash);
+  lastText.set(path, info.text);
   edits.seen(path, info.text);
   touchRecent(path);
   try {
@@ -343,19 +476,32 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!path) return bad("not a markdown path");
     // A typo shouldn't silently open (and then create) an empty file.
     if (!existsSync(path)) return bad(`no such file: ${path}`, 404);
-    return json(openFile(path));
+    openFile(path);
+    return json(review.editorInfo(path));
   }
 
   if (p === "/api/file/save" && method === "POST") {
     const b = await body<{ path: string; text: string; baseHash: string; label?: string }>(req);
     const path = resolvePath(b.path);
     if (!path) return bad("not a markdown path");
-    const r = writeIfUnchanged(path, b.text, b.baseHash);
+    checkNow(path);
+    const waiting = review.openProposals(path).length > 0;
+    const r = review.save(path, b.text, b.baseHash);
     if ("conflict" in r) return json({ conflict: r.conflict }, 409);
-    const snap = history.addSnapshot(path, b.text, r.hash, "you", b.label);
-    edits.userSaved(path, b.text);
-    broadcast({ type: "history", path });
-    return json({ hash: r.hash, snapshot: snap.id });
+    const w = r.written;
+    let snapshot: string | undefined;
+    if (w) {
+      snapshot = history.addSnapshot(path, w.text, w.hash, "you", b.label).id;
+      edits.userSaved(path, w.text);
+      lastText.set(path, w.text);
+      noteStale(path, w.stale);
+      broadcast({ type: "history", path });
+    }
+    if (waiting || review.openProposals(path).length) {
+      broadcastReview(path);
+      sendProposalsLater(path);
+    }
+    return json({ hash: r.hash, snapshot });
   }
 
   // The user moved on from the paragraphs they edited (or left the editor):
@@ -365,7 +511,156 @@ async function api(req: Request, url: URL): Promise<Response> {
     const path = resolvePath(String(b.path ?? ""));
     if (!path) return bad("not a markdown path");
     history.settle(path);
-    return json({ sent: await edits.flush(path) });
+    const [sent, proposed] = await Promise.all([edits.flush(path), sendProposals(path)]);
+    return json({ sent: sent || proposed });
+  }
+
+  if (p === "/api/review" && method === "GET") {
+    const path = pathParam(url);
+    if (!path) return bad("not a markdown path");
+    return json(review.reviewState(path));
+  }
+
+  // Modes are the user's to set, in the editor. Claude's CLI may only hold
+  // Claude back further, when the user asks for that in chat.
+  if (p === "/api/review/mode" && method === "POST") {
+    const b = await body<{ path: string; who: Party; mode: Mode }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path || !existsSync(path)) return bad("no such markdown file", 404);
+    if (!review.MODES.includes(b.mode) || (b.who !== "you" && b.who !== "claude"))
+      return bad("the mode must be edit, review or comment");
+    const was = review.modes(path);
+    if (!req.headers.get("origin")) {
+      if (b.who !== "claude") return bad("the user sets their own mode, in the editor");
+      if (review.MODES.indexOf(b.mode) < review.MODES.indexOf(was.claude))
+        return bad(`your mode here is ${was.claude}, and only the user can loosen it, in the editor's top bar`);
+    }
+    review.setMode(path, b.who, b.mode);
+    if (b.who === "claude" && req.headers.get("origin")) modeChanged(path, was.claude);
+    broadcastReview(path);
+    return json(review.reviewState(path));
+  }
+
+  // Claude proposes a change, or fixes a typo, in review mode (cli.ts).
+  if ((p === "/api/review/propose" || p === "/api/review/fix") && method === "POST") {
+    if (req.headers.get("origin")) return bad("not for browsers", 403);
+    const b = await body<{ path: string; old?: string; new: string; why?: string; update?: string; all?: boolean }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path || !existsSync(path)) return bad("no such markdown file", 404);
+    if (typeof b.new !== "string") return bad("the new text is missing");
+    openFile(path);
+    if (p === "/api/review/fix") {
+      wrote(path, review.smallFix(path, String(b.old ?? ""), b.new), "claude", "Claude's small fix");
+      broadcastFile(path, "claude", undefined, false);
+      broadcastReview(path);
+      return json({ ok: true });
+    }
+    const made = b.all
+      ? review.proposeAll(path, b.new, b.why)
+      : [review.propose(path, String(b.old ?? ""), b.new, b.why, b.update)];
+    broadcastReview(path);
+    return json({ proposals: made, display: displayPath(path), editorOpen: editors.size > 0 });
+  }
+
+  // The user's answer to changes made on disk while Claude wasn't in edit mode.
+  if (p === "/api/review/outside" && method === "POST") {
+    const b = await body<{ path: string; undo?: boolean }>(req);
+    const path = resolvePath(String(b.path ?? ""));
+    if (!path) return bad("not a markdown path");
+    checkNow(path);
+    if (b.undo) {
+      const w = review.undoOutside(path);
+      if (w) wrote(path, w, "you", "Undid an outside edit");
+      broadcastFile(path, "you");
+    } else review.keepOutside(path);
+    broadcastReview(path);
+    return json({ ok: true });
+  }
+
+  const proposalMatch = p.match(
+    /^\/api\/proposals\/(p_\w+)(?:\/(approve|reject|withdraw|renew|reply))?$/,
+  );
+  if (proposalMatch) {
+    const [, id, action] = proposalMatch;
+    const who: Party = req.headers.get("origin") ? "you" : "claude";
+    const { path, p: prop } = review.find(id);
+    const display = displayPath(path);
+    if (method === "GET" && !action) {
+      const text = review.describe(path, prop).join("\n");
+      // Read by Claude, so it now knows this version.
+      if (prop.by === "you") {
+        review.setTold(path, [prop], review.versionOf);
+        if (events.seenThread(id)) broadcastDeliveries(path);
+      }
+      return json({ proposal: prop, display, text });
+    }
+    if (method !== "POST" || !action) return bad("not found", 404);
+    const b = await body<{ reason?: string }>(req);
+    const reason = String(b.reason ?? "").trim();
+    if (who === "claude" && events.seenThread(id)) broadcastDeliveries(path);
+    openFile(path);
+
+    if (action === "approve") {
+      const w = review.approve(path, prop, who);
+      const label =
+        who === prop.by ? undefined : prop.by === "you" ? "Your change, approved by Claude" : "Claude's change, approved by you";
+      wrote(path, w, prop.by, label ?? (prop.by === "you" ? "Your change" : "Claude edit"));
+      if (who === "you" && prop.by === "claude") addNote(path, `The user approved your proposal ${id}, so it's in the file.`);
+      broadcastFile(path, prop.by);
+      broadcastReview(path);
+      return json({ ok: true, stale: w.stale.map((s) => s.id) });
+    }
+    if (action === "reject") {
+      if (who === prop.by) return bad("that's your own: withdraw it instead");
+      if (who === "claude" && !reason) return bad("say why: the user sees the reason in a thread");
+      review.settle(path, prop, "rejected");
+      broadcastFile(path, prop.by);
+      if (who === "claude") {
+        // The rejected text goes along: it's about to leave the page.
+        const text = prop.after.trim();
+        const t = threadOn(path, prop, prop.before, `Rejected your ${text ? `change: "${text}"` : "deletion"}\n\n${reason}`);
+        broadcastThreads(path);
+        broadcastReview(path, `Claude rejected your change: ${reason}`);
+        return json({ ok: true, thread: t.id });
+      }
+      broadcastReview(path);
+      if (reason) {
+        const sent = await sendToClaude(
+          path,
+          review.formatRejectionForClaude(path, display, prop, reason),
+          `The user rejected your proposal on ${display} (${id}): ${preview(reason)}`,
+        );
+        if (!sent) addNote(path, `The user rejected your proposal ${id}: ${reason}`);
+      } else addNote(path, `The user rejected your proposal ${id}, without a reason. Don't propose it again.`);
+      return json({ ok: true });
+    }
+    if (action === "withdraw") {
+      if (who !== prop.by) return bad("that isn't yours to withdraw: reject it instead");
+      review.settle(path, prop, "withdrawn");
+      if (prop.by === "you" && prop.told) addNote(path, `The user withdrew their change ${id}.`);
+      broadcastFile(path, prop.by);
+      broadcastReview(path);
+      return json({ ok: true });
+    }
+    if (action === "renew") {
+      if (who !== "you" || prop.by !== "you") return bad("only the user can renew their own change");
+      review.renew(path, prop);
+      broadcastFile(path, "you");
+      broadcastReview(path);
+      void sendProposals(path);
+      return json({ ok: true });
+    }
+    // Claude's question about one of the user's changes, which stays open.
+    if (who !== "claude" || prop.by !== "you") return bad("only Claude replies here, about the user's change");
+    if (!reason) return bad("message required");
+    const open = prop.thread ? comments.getThread(prop.thread) : undefined;
+    const t = open
+      ? comments.addMessage(open.id, "claude", reason)!
+      : threadOn(path, prop, prop.after.trim() ? prop.after : "", reason);
+    if (!open) review.link(path, prop, t.id);
+    broadcastThreads(path);
+    broadcastReview(path, open ? undefined : `Claude asked about your change: ${reason}`);
+    return json({ ok: true, thread: t.id });
   }
 
   if (p === "/api/merge/dropped" && method === "POST") {
@@ -420,6 +715,8 @@ async function api(req: Request, url: URL): Promise<Response> {
     return json({
       path,
       companion: history.companionOf(path),
+      mode: review.modes(path).claude,
+      waiting: review.untold(path).length,
       url: `http://localhost:${PORT}/?path=${encodeURIComponent(urlPath(info.path)).replace(/%2F/g, "/")}`,
     });
   }
@@ -585,7 +882,9 @@ async function api(req: Request, url: URL): Promise<Response> {
     if (!existsSync(path)) return bad(`no such file: ${path}`, 404);
     if (!String(b.body ?? "").trim()) return bad("comment body required");
     if (!comments.canComment(path)) return bad(comments.NEEDS_REPO);
-    const r = anchorForQuote(readInfo(path).text, String(b.quote ?? ""));
+    // The editor shows the user's pending changes, so the quote may be from one.
+    const file = anchorForQuote(readInfo(path).text, String(b.quote ?? ""));
+    const r = "error" in file ? anchorForQuote(review.editorInfo(path).text, String(b.quote ?? "")) : file;
     if ("error" in r) return bad(r.error);
     history.settle(path);
     const t = comments.createThread(
@@ -706,7 +1005,7 @@ async function api(req: Request, url: URL): Promise<Response> {
     });
     broadcastClaude();
     const pending = pendingThreads(file);
-    await deliverAll(pending);
+    await Promise.all([deliverAll(pending), sendWaitingProposals(file)]);
     broadcastThreadsFor(pending);
     return json({ file, pending: pending.length });
   }
@@ -741,7 +1040,7 @@ const server = Bun.serve({
       try {
         return await api(req, new URL(req.url));
       } catch (e) {
-        if (e instanceof CompanionError) return bad(e.message);
+        if (e instanceof CompanionError || e instanceof review.ReviewError) return bad(e.message);
         throw e;
       }
     },
@@ -787,6 +1086,7 @@ const server = Bun.serve({
         ].join(" "),
       );
       void deliverAll(pending);
+      void sendWaitingProposals(c.data.file);
       broadcastClaude();
     },
     message(ws, msg) {

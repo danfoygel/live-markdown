@@ -225,7 +225,8 @@ export class CommentStore {
     if (left && !left.events.length && !left.bad.length) unlinkSync(place.file);
   }
 
-  private remember(doc: string): void {
+  /** Keeps the doc among those looked through after a restart. */
+  remember(doc: string): void {
     if (this.known.has(doc)) return;
     this.known.add(doc);
     writeAtomic(this.knownFile, JSON.stringify([...this.known], null, 2));
@@ -456,6 +457,11 @@ export class CommentStore {
     return this.load(doc).threads;
   }
 
+  /** Every doc known to have, or have had, comments or a companion file. */
+  docs(): string[] {
+    return [...this.loaded.keys()];
+  }
+
   allThreads(): Thread[] {
     return [...this.loaded.keys()].flatMap((doc) => this.load(doc).threads);
   }
@@ -631,6 +637,11 @@ export const orphans = (doc: string) => store.orphans(doc);
 export const attach = (doc: string, from: string) => store.attach(doc, from);
 export const followRename = (doc: string) => store.followRename(doc);
 export const allThreads = () => store.allThreads();
+export const remember = (doc: string) => {
+  store.remember(doc);
+  store.threadsFor(doc);
+};
+export const docs = () => store.docs();
 export const getThread = (id: string) => store.getThread(id);
 export const createThread: CommentStore["createThread"] = (...a) => store.createThread(...a);
 export const addMessage: CommentStore["addMessage"] = (...a) => store.addMessage(...a);

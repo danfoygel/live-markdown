@@ -25,6 +25,7 @@ export const RawEditor = forwardRef<
   RawHandle,
   {
     value: string;
+    readOnly?: boolean;
     onChange: (text: string) => void;
     find: FindRequest | null;
     onFindStatus: (s: FindStatus) => void;
@@ -128,6 +129,7 @@ export const RawEditor = forwardRef<
   return (
     <div className="raw-host">
       <textarea
+        readOnly={props.readOnly}
         ref={area}
         className="raw-editor"
         value={props.value}

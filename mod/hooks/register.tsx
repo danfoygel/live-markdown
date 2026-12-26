@@ -20,9 +20,13 @@
 //
 // Only the drawing changes: what the model reads is the notice as the editor
 // wrote it, framed as from this plugin.
+//
+// Separately, it refuses Edit and Write on a doc the user has put Claude in
+// review or comment mode on, and says what to do instead. The mode is in the
+// doc's companion file (shared/companion.ts), so this needs no editor running.
 
 import { atom, read, update } from 'claude-code'
-import type { Register, StateDollar } from 'claude-code'
+import type { EngineInterface, Register, StateDollar } from 'claude-code'
 
 import type { Counts, EditorTurn, Run, Runs } from '../types'
 
@@ -32,7 +36,7 @@ const NOTICE = /^(.+)\. Details: `([^`\n]*) event ([\w-]+)`$/
 // The editor's CLI as its notices name it: bun and an absolute path to
 // cli.ts, with EDITOR_PORT=<port> before it on any port but 3070.
 const CLI = /^(?:EDITOR_PORT=(\d+) )?bun (\/\S*\/cli\.ts)$/
-const SUBCOMMAND = /^(event|show|comments|context|status|done|reply|resolve|comment)\b/
+const SUBCOMMAND = /^(event|show|comments|context|status|done|reply|resolve|comment|mode|proposals|propose|fix|approve|reject|withdraw)\b/
 const ME = 'live-markdown-status'
 
 const ZERO: Counts = {
@@ -48,12 +52,18 @@ const ZERO: Counts = {
   claudeDone: 0,
   claudeResolved: 0,
   claudeThreads: 0,
+  proposed: 0,
+  rejected: 0,
+  modes: 0,
+  claudeProposed: 0,
+  claudeApproved: 0,
+  claudeRejected: 0,
 }
 
 const runs = atom(
   { plugin: 'live-markdown-status', key: 'runs' } as const,
   { list: [], current: null } as Runs,
-  { shape: 'runs-2' },
+  { shape: 'runs-3' },
 )
 const turn = atom({ plugin: 'live-markdown-status', key: 'turn' } as const, null as EditorTurn)
 // Rows to draw as nothing: tool_use_ids, message uuids and text keys. One
@@ -87,6 +97,9 @@ const KINDS: [RegExp, keyof Counts][] = [
   [/^The user edited (.+?) directly/, 'userEdits'],
   [/^The user asked how (.+?) is looking overall/, 'asks'],
   [/^Part of an edit to (.+?) was lost/, 'lost'],
+  [/^The user proposed (?:a change|\d+ changes) to (.+?): /, 'proposed'],
+  [/^The user rejected your proposal on (.+?) \(/, 'rejected'],
+  [/^The user set your mode on (.+?) to (?:edit|review|comment)$/, 'modes'],
 ]
 
 /**
@@ -152,6 +165,8 @@ export function isDocWork(tool: string, input: { command?: unknown; file_path?: 
     // redirection or background job. A reply quoting such a character stays
     // in view.
     if (/[`<>$]|(^|[^&])&([^&]|$)/.test(command)) return false
+    // Proposing a copy's text reads another file, so that stays in view too.
+    if (/\s--from\b/.test(command)) return false
     // Each command of it runs the editor's CLI, and nothing else.
     const parts = command
       .split(/&&|\|\||[;|\n]/)
@@ -196,6 +211,9 @@ export function line(run: Run, isActive: boolean): string {
     c.userEdits && plural(c.userEdits, 'edit by you', 'edits by you'),
     c.asks && plural(c.asks, 'overall read'),
     c.lost && plural(c.lost, 'lost edit'),
+    c.proposed && plural(c.proposed, 'batch of changes to review', 'batches of changes to review'),
+    c.rejected && plural(c.rejected, 'rejected proposal'),
+    c.modes && 'new mode',
   ].filter(Boolean)
   const claude = [
     c.claudeEdits && plural(c.claudeEdits, 'edit'),
@@ -203,6 +221,9 @@ export function line(run: Run, isActive: boolean): string {
     c.claudeThreads && plural(c.claudeThreads, 'new thread'),
     c.claudeDone && `${c.claudeDone} ✓`,
     c.claudeResolved && `${c.claudeResolved} resolved`,
+    c.claudeProposed && `${c.claudeProposed} proposed`,
+    c.claudeApproved && `${c.claudeApproved} approved`,
+    c.claudeRejected && `${c.claudeRejected} rejected`,
   ].filter(Boolean)
   const names = run.files.map((f) => f.split('/').pop() ?? f)
   const files = names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ')
@@ -282,6 +303,53 @@ async function hide($: StateDollar, ids: string[]): Promise<void> {
 async function unhide($: StateDollar, ids: string[]): Promise<void> {
   const list = await read($, hidden)
   if (ids.some((id) => list.includes(id))) await update($, hidden, (l) => l.filter((x) => !ids.includes(x)))
+}
+
+const CLAUDE_DID = {
+  reply: 'claudeReplies',
+  done: 'claudeDone',
+  resolve: 'claudeResolved',
+  comment: 'claudeThreads',
+  propose: 'claudeProposed',
+  fix: 'claudeEdits',
+  approve: 'claudeApproved',
+  reject: 'claudeRejected',
+} as const
+
+/** Claude's mode in a companion file's text: its log has one event a line. */
+export function claudeMode(companion: string): string {
+  let last = { at: '', mode: 'edit' }
+  for (const m of companion.matchAll(/^\{"id":"modes",.*\}(?=,?\r?$)/gm)) {
+    try {
+      const e = JSON.parse(m[0]) as { ts?: string; upd?: string; claude?: string }
+      const at = e.upd ?? e.ts ?? ''
+      // A git merge can leave both sides' lines: the later one counts.
+      if (at >= last.at) last = { at, mode: e.claude ?? 'edit' }
+    } catch {
+      // A damaged line says nothing.
+    }
+  }
+  return last.mode
+}
+
+const CHUNK = 4 * 1024 * 1024
+
+/** Why Claude may not change this file directly, or null when it may. */
+async function refusal($: EngineInterface, path: string): Promise<string | null> {
+  if (!/\.(md|markdown)$/i.test(path)) return null
+  const file = `${path.replace(/\.md$/i, '')}.history.html`
+  const size = (await $.fs.stat(file)).size
+  let text = ''
+  for (let offset = 0; offset < size; offset += CHUNK) text += await $.fs.read(file, { offset, length: CHUNK })
+  const mode = claudeMode(text)
+  if (mode !== 'review' && mode !== 'comment') return null
+  const cli = (await read($, runs)).list.flatMap((r) => r.clis ?? []).pop()
+  const cmd = (name: string, args: string) =>
+    cli ? `\`${cli} ${name} ${args}\`` : `\`${name} ${args}\` of the Live Markdown CLI (see the editor-watch skill)`
+  const why = `The user has you in ${mode} mode on ${path} in Live Markdown, so its text isn't yours to change directly. Don't change it through the shell either.`
+  return mode === 'comment'
+    ? `${why} Say what you'd change in a thread: ${cmd('comment', `${path} "<passage>" "<message>"`)}.`
+    : `${why} Propose the change instead, and it goes in once the user approves: ${cmd('propose', `${path} "<old markdown>" "<new markdown>"`)}. A typo or other small fix that doesn't change the meaning can go in with the \`fix\` command.`
 }
 
 async function countClaude($: StateDollar, add: Partial<Counts>, files: string[] = []): Promise<void> {
@@ -380,6 +448,17 @@ export const register: Register = (on) => {
     return next(e)
   })
 
+  // Ahead of the counting below, so a refused edit isn't counted. Subagents too.
+  // With no companion file to read, there's no mode to keep to.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const deny = await refusal($, e.file_path).catch(() => null)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const deny = await refusal($, e.file_path).catch(() => null)
+    return deny ? { deny } : next(e)
+  }).catch(($, e, next) => next(e))
+
   on('tool.call', async ($, e, next) => {
     if (e.agentId) return next(e)
     const t = await read($, turn)
@@ -398,10 +477,8 @@ export const register: Register = (on) => {
         if (run && docOf(e.file_path, run)) await countClaude($, { claudeEdits: 1 })
       } else if (e.tool === 'Bash') {
         const add: Partial<Counts> = {}
-        for (const m of e.command.matchAll(/cli\.ts\s+(reply|done|resolve|comment)\b/g)) {
-          const k = ({ reply: 'claudeReplies', done: 'claudeDone', resolve: 'claudeResolved', comment: 'claudeThreads' } as const)[
-            m[1] as 'reply' | 'done' | 'resolve' | 'comment'
-          ]
+        for (const m of e.command.matchAll(/cli\.ts\s+(reply|done|resolve|comment|propose|fix|approve|reject)\b/g)) {
+          const k = CLAUDE_DID[m[1] as keyof typeof CLAUDE_DID]
           add[k] = (add[k] ?? 0) + 1
         }
         if (/cli\.ts\s+reply\b[^\n]*--resolve/.test(e.command)) add.claudeResolved = (add.claudeResolved ?? 0) + 1

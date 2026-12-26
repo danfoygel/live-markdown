@@ -1,7 +1,7 @@
 {
   "name": "live-markdown-status",
-  "version": "0.1.0",
-  "description": "Folds Live Markdown editor activity into one status line above the prompt, in place of notice cards and Claude's handling of them",
+  "version": "0.2.0",
+  "description": "Folds Live Markdown editor activity into one status line above the prompt, in place of notice cards and Claude's handling of them, and keeps Claude from editing a doc it's in review or comment mode on",
   "types": "./types/index.d.ts",
   "license": "MIT",
   "author": {

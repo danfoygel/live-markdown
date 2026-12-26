@@ -5,7 +5,10 @@ import type {
   Companion,
   Deliveries,
   FileInfo,
+  Mode as WriteMode,
   OrphanedComments,
+  Party,
+  ReviewState,
   Snapshot,
   Thread,
 } from "../shared/types";
@@ -16,6 +19,7 @@ import { RawEditor, type RawHandle } from "./components/RawEditor";
 import { WordCount } from "./components/WordCount";
 import { KeepHistoryDialog } from "./components/KeepHistory";
 import { ClaudePill, EditDelivery, HistoryPanel } from "./components/Panels";
+import { MODE_LABEL, ModeControls } from "./components/Proposals";
 import { ago, DeliveryContext } from "./components/Threads";
 import { changeCount, DiffView, type DiffHandle } from "./diff/DiffView";
 import { diffDocs } from "./diff/engine";
@@ -142,6 +146,8 @@ export function App() {
   const [saveState, setSaveState] = useState<{ s: SaveState; detail?: string }>({ s: "saved" });
   const [threads, setThreads] = useState<Thread[]>([]);
   const [deliveries, setDeliveries] = useState<Deliveries>(NO_DELIVERIES);
+  // Whose changes land and whose wait, and the ones waiting (server/review.ts).
+  const [review, setReview] = useState<ReviewState | null>(null);
   // Comments files whose doc is gone, for a file with no comments of its own.
   const [orphans, setOrphans] = useState<OrphanedComments[]>([]);
   const [watch, setWatch] = useState<{ all: boolean; files: string[] }>({ all: false, files: [] });
@@ -206,6 +212,13 @@ export function App() {
     [file?.path],
   );
 
+  const refreshReview = useCallback(
+    async (p = file?.path) => {
+      if (p) setReview(await api<ReviewState>(`/api/review?path=${encodeURIComponent(p)}`));
+    },
+    [file?.path],
+  );
+
   const refreshHistory = useCallback(
     async (p = file?.path) => {
       if (!p) return null;
@@ -260,11 +273,16 @@ export function App() {
     setAskHistory(false);
     setHistory(null);
     setOrphans([]);
+    setReview(null);
     setDeliveries(NO_DELIVERIES);
     (async () => {
       try {
         const info = await api<FileInfo>(`/api/file?path=${encodeURIComponent(path)}`);
         if (cancelled) return;
+        // Known before the editor takes a keystroke, which comment mode refuses.
+        const r = await api<ReviewState>(`/api/review?path=${encodeURIComponent(info.path)}`);
+        if (cancelled) return;
+        setReview(r);
         setFile(info);
         setCurrentText(info.text);
         setRawText(info.text);
@@ -314,10 +332,11 @@ export function App() {
         if (r.wasUp === false && up) {
           void refreshThreads();
           void refreshHistory();
+          void refreshReview();
         }
         r.wasUp = up;
       }),
-    [refreshThreads, refreshHistory],
+    [refreshThreads, refreshHistory, refreshReview],
   );
   useEffect(
     () =>
@@ -345,6 +364,13 @@ export function App() {
             }
             return ev.threads;
           });
+        }
+        if (ev.type === "review" && ev.path === file?.path) {
+          setReview(ev.review);
+          if (ev.news) {
+            const text = ev.news.length > 160 ? `${ev.news.slice(0, 160)}...` : ev.news;
+            setTimeout(() => toast({ text }, 12000), 0);
+          }
         }
         if (ev.type === "history" && ev.path === file?.path) void refreshHistory(ev.path);
         if (ev.type === "file" && ev.path === file?.path) setCurrentText(ev.text);
@@ -567,7 +593,10 @@ export function App() {
               void showDiff("inline", { ref: `snap:${prev.id}`, label: `before ${who}'s edit` });
           },
         });
-        if (!c.merged) {
+        // With changes of the user's waiting, the saved version isn't what the
+        // editor showed, so putting it back would drop them.
+        const waiting = review?.proposals.some((p) => p.by === "you");
+        if (!c.merged && !waiting && review?.modes.claude === "edit" && review.modes.you !== "comment") {
           actions.push({
             label: "Undo",
             run: async () => {
@@ -583,8 +612,24 @@ export function App() {
       }
       toast({ text, actions }, 12000);
     },
-    [beforeSnapshot, fail, file, showDiff, toast],
+    [beforeSnapshot, fail, file, review, showDiff, toast],
   );
+
+  // ---- Modes ---------------------------------------------------------------
+  const changeMode = async (who: Party, to: WriteMode) => {
+    if (!file) return;
+    try {
+      // What's typed so far belongs to the mode it was typed in.
+      await saveEverything();
+      setReview(await api<ReviewState>("/api/review/mode", { path: file.path, who, mode: to }));
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const answerOutside = (undo: boolean) =>
+    void saveEverything()
+      .then(() => api("/api/review/outside", { path: file!.path, undo }))
+      .catch(fail);
 
   // ---- Restore / undo ------------------------------------------------------
   const restore = async (ref: string, label: string) => {
@@ -1083,6 +1128,15 @@ export function App() {
         });
       }
     }
+    if (review?.available)
+      for (const who of ["you", "claude"] as const)
+        for (const m of ["edit", "review", "comment"] as const)
+          if (review.modes[who] !== m)
+            items.push({
+              id: `mode-${who}-${m}`,
+              label: `${who === "you" ? "Your" : "Claude's"} changes: ${MODE_LABEL[m].toLowerCase()} mode`,
+              run: () => void changeMode(who, m),
+            });
     if (orphans.length) {
       items.push({
         id: "attach",
@@ -1100,7 +1154,7 @@ export function App() {
       });
     }
     return items;
-  }, [history, mode, showDiff, showResolved, file, baseline, orphans]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [history, mode, showDiff, showResolved, file, baseline, orphans, review]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fileItems: PaletteItem[] = useMemo(
     () => fileEntries([...files.recent, ...files.repo], null, (f) => openPath(f.path)),
@@ -1217,6 +1271,13 @@ export function App() {
                 <span className="count-chip" title="Open comment threads">
                   {openThreads} comment{openThreads === 1 ? "" : "s"}
                 </span>
+              )}
+              {review && (
+                <ModeControls
+                  modes={review.modes}
+                  available={review.available}
+                  onChange={(who, m) => void changeMode(who, m)}
+                />
               )}
               <div className="segmented">
                 <button className={mode === "edit" ? "on" : ""} onClick={() => setMode("edit")}>
@@ -1396,6 +1457,33 @@ export function App() {
           </div>
         )}
 
+        {file && review?.outside && (
+          <div className="moved-bar">
+            <span>
+              This file was changed on disk, by Claude or another app, while Claude wasn't in edit mode.
+            </span>
+            {review.outside.before && (
+              <button
+                className="btn small"
+                onClick={() =>
+                  void showDiff("inline", {
+                    ref: `snap:${review.outside!.before}`,
+                    label: "before the change on disk",
+                  })
+                }
+              >
+                View changes
+              </button>
+            )}
+            <button className="btn small" onClick={() => answerOutside(true)}>
+              Undo
+            </button>
+            <button className="btn ghost small" onClick={() => answerOutside(false)}>
+              Keep
+            </button>
+          </div>
+        )}
+
         <div className="content">
           <div className="doc-area">
             {find && (
@@ -1424,6 +1512,7 @@ export function App() {
                     ref={handle}
                     file={file}
                     threads={threads}
+                    review={review}
                     showResolved={showResolved}
                     listening={listening}
                     onSaveState={(s, detail) => setSaveState({ s, detail })}
@@ -1456,7 +1545,7 @@ export function App() {
                       oldLabel={baseline?.label ?? "the baseline"}
                       // Undo restores an older version of a block, so it's only
                       // offered against versions of this file, shown whole.
-                      onUndo={other || baseline?.section ? undefined : (t) => void undoHunk(t)}
+                      onUndo={other || baseline?.section || review?.modes.you === "comment" ? undefined : (t) => void undoHunk(t)}
                       find={find}
                       onFindStatus={setFindStatus}
                       review={{
@@ -1466,7 +1555,10 @@ export function App() {
                         showResolved,
                         listening,
                         plain: () => handle.current?.plain() ?? null,
-                        beginBlockEdit: (p) => handle.current?.beginBlockEdit(p) ?? null,
+                        beginBlockEdit: (p) =>
+                          review?.modes.you === "comment"
+                            ? null
+                            : (handle.current?.beginBlockEdit(p) ?? null),
                         onEdited: () => setCurrentText(handle.current?.text() ?? currentText),
                         onThreadsChanged: () => void refreshThreads(),
                         onError: (text) => toast({ text, kind: "error" }, 12000),
@@ -1489,6 +1581,7 @@ export function App() {
                 <div className="raw-wrap">
                   <RawEditor
                     ref={rawHandle}
+                    readOnly={review?.modes.you === "comment"}
                     value={rawText}
                     onChange={onRawChange}
                     find={find}

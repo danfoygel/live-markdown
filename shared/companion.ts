@@ -14,7 +14,16 @@
 // it was still open doesn't bring it back.
 
 import DiffMatchPatch from "diff-match-patch";
-import type { Anchor, Author, CommentMessage, PendingEdit, Thread, ThreadState } from "./types";
+import type {
+  Anchor,
+  Author,
+  CommentMessage,
+  Modes,
+  PendingEdit,
+  Proposal,
+  Thread,
+  ThreadState,
+} from "./types";
 
 /** Raised when an older server could no longer read the data safely. */
 export const FORMAT = 1;
@@ -70,12 +79,23 @@ export type CommitEvent = Base & {
   hash: string;
 };
 
+/**
+ * A proposed change, as it stands: replaced in place until it's settled. It
+ * has no `t`, so a version that doesn't know the kind leaves it alone.
+ */
+export type ProposalEvent = Base & {
+  type: "proposal";
+  state: "open" | "approved" | "rejected" | "withdrawn";
+} & Omit<Proposal, "id" | "createdAt" | "updatedAt">;
+
 export type LogEvent =
   | ThreadEvent
   | MessageEvent
   | StatusEvent
   | EditEvent
   | CommitEvent
+  | ProposalEvent
+  | (Base & { type: "modes" } & Modes)
   | (Base & { type: "history"; on: boolean })
   | (Base & { type: "rewrite"; t: string; m: string; body: string })
   | (Base & { type: "react"; t: string; m: string; on: boolean })
@@ -188,6 +208,58 @@ export function threadsOf(events: LogEvent[], path = ""): Thread[] {
   return [...threads.values()].filter((t) => t.messages.length);
 }
 
+/** Both parties' modes; a doc starts with both in edit. */
+export function modesOf(events: LogEvent[]): Modes {
+  for (const e of events) if (e.type === "modes") return { you: e.you, claude: e.claude };
+  return { you: "edit", claude: "edit" };
+}
+
+/** The proposals still waiting, oldest first. */
+export function proposalsOf(events: LogEvent[]): Proposal[] {
+  const closed = new Set(events.flatMap((e) => (e.type === "closed" ? [e.t] : [])));
+  return events.flatMap((e) => {
+    if (e.type !== "proposal" || e.state !== "open" || closed.has(e.id)) return [];
+    const { type: _, state: _s, ts, upd, ...p } = e;
+    return [{ ...p, createdAt: ts, updatedAt: upd ?? ts }];
+  });
+}
+
+/** The log with proposals added or changed, and others settled. */
+export function withProposals(
+  events: LogEvent[],
+  open: Proposal[],
+  settled: { id: string; state: Exclude<ProposalEvent["state"], "open"> }[] = [],
+): LogEvent[] {
+  const history = historySetting(events) === true;
+  const lines = new Map(events.map((e) => [e.id, e]));
+  const put = (e: LogEvent) => {
+    const had = lines.get(e.id);
+    const { upd: _, ...was } = had ?? { upd: "" };
+    if (!had) lines.set(e.id, e);
+    else if (!same(was, e)) lines.set(e.id, { ...e, upd: after(had.upd ?? had.ts) });
+  };
+  for (const { createdAt, updatedAt: _, id, ...p } of open)
+    put({ id, ts: createdAt, type: "proposal", state: "open", ...definedOnly(p) });
+  for (const { id, state } of settled) {
+    const e = lines.get(id);
+    if (e?.type !== "proposal") continue;
+    // A change the user took back before Claude heard of it leaves no trace.
+    if (state === "withdrawn" && e.by === "you" && !e.told) lines.delete(id);
+    else if (history) {
+      const { upd: _, ...was } = e;
+      put({ ...was, state });
+    } else {
+      lines.delete(id);
+      lines.set(`x_${id}`, { id: `x_${id}`, ts: new Date().toISOString(), type: "closed", t: id });
+    }
+  }
+  return [...lines.values()];
+}
+
+// JSON drops keys set to undefined, so a line compares equal to itself read back.
+const definedOnly = <T extends object>(o: T): T =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
 /** Just after `prev`, or now if that's later: clocks differ between machines. */
 export function after(prev: string | undefined, now = new Date()): string {
   const p = prev ? Date.parse(prev) : NaN;
@@ -235,7 +307,10 @@ export function withThreads(
     const past =
       !history &&
       ["edit", "commit", "rewrite", "react", "resolved", "reopened", "done"].includes(e.type);
-    if (gone || past) lines.delete(id);
+    // Settled proposals are history too; one still open stays.
+    const settled = !history && e.type === "proposal" && e.state !== "open";
+    if (settled) put({ id: `x_${id}`, ts: now, type: "closed", t: id });
+    if (gone || past || settled) lines.delete(id);
   }
 
   for (const t of keep.values()) {
