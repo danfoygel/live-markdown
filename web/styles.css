@@ -1233,6 +1233,19 @@ kbd {
 }
 
 /* Bubble menu and slash menu */
+/* On a dark page a shadow doesn't show, so what floats over the text gets a
+   lighter surface than the page and a border you can see. */
+@media (prefers-color-scheme: dark) {
+  .bubble,
+  .slash-menu {
+    --bg: #333333;
+    --bg-hover: #484848;
+    --border: #565656;
+    --border-strong: #6a6a6a;
+    --text-muted: #a8a8a4;
+    --accent: #7dbce6;
+  }
+}
 /* The editor's bubble menu sits in the doc column, before the comment margin
    in the page, so without a layer of its own the margin's cards cover the part
    of it that reaches past the text (2026-12-22: the Comment button was hidden
