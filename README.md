@@ -140,13 +140,30 @@ watching, and how many comments are waiting.
 ## Where your data goes
 
 - Everything runs on your machine. The server listens on localhost only.
-- Comment threads are kept in the doc's git repo, in `.comments/<path in repo>.json`, so you
-  can commit them with the doc. A doc outside a git repo can't be commented on. If you rename
-  a doc with git, its comments follow the next time you open it. After a move git doesn't know
-  about, the editor offers to attach them, or use "Attach comments from a moved or renamed
-  file" in the commands list (⌘K).
-- Version history is kept in `data/` inside this folder, which is gitignored. It holds full
-  copies of the documents you open, so treat it like the documents themselves.
+- Each doc in a git repo gets a companion file beside it, such as `PLAN.history.html` for
+  `PLAN.md`, to commit with the doc. You choose what it holds:
+  - **Open comments only.** A resolved comment is deleted. This is how a new doc starts.
+  - **Full history.** Every comment and every edit is kept. That includes text you type and then
+    delete, and removing it later means rewriting git history.
+
+  Claude asks which you want the first time it opens a doc, and the editor's History panel can
+  change it. Full history starts only once you confirm it in the editor, which also asks whether
+  to add versions saved before then.
+- To read a companion file, open it in a browser. It shows a timeline of comments, edits and
+  commits, what each edit changed, and the doc as it was at any point, with no server or network.
+  GitHub shows it as source, so download it first, or use an extension that renders HTML files.
+- Branches combine: the editor adds `*.history.html merge=union` to the repo's `.gitattributes`,
+  so git keeps both sides' comments and edits. Commit that file too. GitHub may not
+  apply that setting when merging a pull request in the browser. If it reports a conflict in a
+  companion file, merge locally.
+- Docs commented on before companion files keep theirs in `.comments/` until you've made that
+  choice, and then they move.
+- A doc outside a git repo can't be commented on. If you rename a doc with git, its companion
+  file follows the next time you open it. After a move git doesn't know about, the editor offers
+  to attach the comments, or use "Attach comments from a moved or renamed file" in the commands
+  list (⌘K).
+- Without full history, versions of the docs you open are kept in `data/` inside this folder,
+  which is gitignored. They're full copies, so treat them like the documents themselves.
   `EDITOR_DATA_DIR` moves it.
 - No text leaves your machine.
 

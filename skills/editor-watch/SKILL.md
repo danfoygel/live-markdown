@@ -29,6 +29,8 @@ Commands, each run as `$EDITOR_CLI <command>` from any folder:
 - `comment <file.md> "<quote>" "<message>"`: start a thread of your own on a passage. Quote it
   as it reads in the editor, from within one paragraph, heading or list item, and enough of it
   to match only once
+- `history <file.md> [on|off]`: whether the doc's companion file keeps history, or, once the
+  user has said, set it
 - `context`: the file and text the user currently has selected in the editor
 
 ## Start watching
@@ -50,6 +52,29 @@ comments are how they respond.
      with `$EDITOR_CLI comments` when they say they've left one.
 4. Tell the user in one line that you're watching. The editor's top bar shows "Claude
    watching".
+
+5. If `open` also printed "Not asked yet: should ... keep the full history", ask the user (next
+   section). Don't hold up steps 2 to 4 for the answer.
+
+### Asking about history
+
+Each doc in a git repo has a companion file beside it, `<name>.history.html`, committed with it.
+The user chooses how much it holds, and `open` says when they haven't been asked for this doc.
+Ask with the AskUserQuestion tool if you have it, and always include the warning:
+
+> Keep the full history of `PLAN.md` in its companion file? It would record every comment and
+> edit, committed to git with the document. **That includes text you type and then delete, such
+> as a pasted password or a harsh first draft. Removing it later means rewriting git history.**
+> If not, the file holds only open comments, and a resolved comment is deleted.
+
+If `open` says how many resolved threads a no would delete, put that number in the question.
+
+Then run `$EDITOR_CLI history <file.md> on` or `off`. A no takes effect at once. A yes doesn't: a
+bar above the doc asks the user to confirm it in the editor, which also asks whether to add
+versions saved before now. Tell them so, and make sure the doc is open for them. The answer is
+remembered in the file, so this comes up once per doc. Never answer for the user: without a clear yes or no, leave it unset.
+A doc that already had comments then keeps them all, but in a new doc a resolved comment is
+deleted, as with a no. They can change it in the editor's History panel.
 
 When the file holds your revision of text the user already wrote, open it on the diff from
 their version: write their text to the file, `open` it, wait two seconds for the editor to
@@ -98,7 +123,9 @@ and the last few earlier messages, clipped. `$EDITOR_CLI show <thread>` gives th
    explaining. Keep replies to one or two sentences.
    - When you're confident you did what the comment wanted, resolve the thread too
      (`$EDITOR_CLI resolve <thread>`, or `--resolve` on the reply). Leave it open after a
-     question, a judgment call, or anything you're unsure of.
+     question, a judgment call, or anything you're unsure of. With history off, resolving
+     deletes the thread, so leave it open too when your reply says something the user should
+     read.
 4. If the request is ambiguous, reply with your question instead of guessing. The answer
    arrives as a new event on the same thread.
 

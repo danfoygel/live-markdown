@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Commit,
+  Companion,
   Deliveries,
   FileInfo,
   OrphanedComments,
@@ -13,6 +14,7 @@ import { FindBar, type FindRequest, type FindStatus } from "./components/FindBar
 import { Palette, type PaletteItem } from "./components/Palette";
 import { RawEditor, type RawHandle } from "./components/RawEditor";
 import { WordCount } from "./components/WordCount";
+import { KeepHistoryDialog } from "./components/KeepHistory";
 import { ClaudePill, EditDelivery, HistoryPanel } from "./components/Panels";
 import { ago, DeliveryContext } from "./components/Threads";
 import { changeCount, DiffView, type DiffHandle } from "./diff/DiffView";
@@ -46,6 +48,7 @@ type Toast = {
   actions?: { label: string; run: () => void }[];
 };
 type History = {
+  companion: Companion | null;
   snapshots: Snapshot[];
   commits: Commit[];
   dirty: boolean;
@@ -152,6 +155,7 @@ export function App() {
     repo: [],
   });
   const [history, setHistory] = useState<History | null>(null);
+  const [askHistory, setAskHistory] = useState(false);
   const titles = useMemo(() => commitTitles(history?.commits ?? []), [history?.commits]);
   const [baseline, setBaseline] = useState<Baseline | null>(initialUrl.base);
   const [baselineText, setBaselineText] = useState<string | null>(null);
@@ -253,6 +257,8 @@ export function App() {
     }
     let cancelled = false;
     setLoadError(null);
+    setAskHistory(false);
+    setHistory(null);
     setOrphans([]);
     setDeliveries(NO_DELIVERIES);
     (async () => {
@@ -349,8 +355,23 @@ export function App() {
 
   const attachOrphan = async (from: string) => {
     if (!file) return;
+    // With history off, the server refuses and says to turn it on first.
+    const starts =
+      (history?.companion?.history ?? null) === null &&
+      orphans.some((o) => o.path === from && o.history);
+    if (
+      starts &&
+      !confirm(
+        `${from} kept its full history. Attach it, and keep the full history of this file too?\n\nIt records every comment and edit, to be committed to git. That includes text you type and then delete, such as a pasted password or a harsh first draft. Removing it later means rewriting git history.`,
+      )
+    )
+      return;
     try {
-      const r = await api<{ threads: Thread[] }>("/api/orphans/attach", { path: file.path, from });
+      const r = await api<{ threads: Thread[] }>("/api/orphans/attach", {
+        path: file.path,
+        from,
+        history: starts,
+      });
       setThreads(r.threads);
       setOrphans([]);
       toast({ text: `Attached the comments from ${from}` });
@@ -584,6 +605,39 @@ export function App() {
     } catch (e) {
       fail(e);
     }
+  };
+
+  const setKeepHistory = async (on: boolean, versions?: boolean) => {
+    if (!file) return;
+    setAskHistory(false);
+    try {
+      await handle.current?.flush();
+      await api("/api/companion", { path: file.path, history: on, versions });
+      await refreshHistory();
+      if (on) toast({ text: "Keeping the full history of this file" });
+    } catch (e) {
+      fail(e);
+    }
+  };
+  // What's typed is saved first, so the count of earlier versions is right.
+  const startHistory = async () => {
+    try {
+      await handle.current?.flush();
+      await refreshHistory();
+      setAskHistory(true);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const stopHistory = () => {
+    if (!history?.companion) return;
+    const { file: name, resolved } = history.companion;
+    const question = [
+      `Stop keeping history in ${name}? It will hold only open comments. The versions in it move to this computer.`,
+      resolved ? `${resolved} resolved comment${resolved === 1 ? "" : "s"} will be deleted.` : "",
+      "Anything already committed stays in git.",
+    ];
+    if (confirm(question.filter(Boolean).join("\n\n"))) void setKeepHistory(false);
   };
 
   const undoHunk = async (next: string) => {
@@ -1327,6 +1381,21 @@ export function App() {
           </div>
         )}
 
+        {file && history?.companion?.requested && (
+          <div className="moved-bar">
+            <span>You told Claude to keep this file's full history. Confirm it here to start.</span>
+            <button className="btn small" onClick={() => void startHistory()}>
+              Review
+            </button>
+            <button
+              className="btn ghost small"
+              onClick={() => void api("/api/companion/dismiss", { path: file.path }).catch(fail)}
+            >
+              Not now
+            </button>
+          </div>
+        )}
+
         <div className="content">
           <div className="doc-area">
             {find && (
@@ -1431,6 +1500,9 @@ export function App() {
           </div>
           {panel === "history" && history && (
             <HistoryPanel
+              companion={history.companion}
+              companionUrl={`/api/companion/page?path=${encodeURIComponent(file?.path ?? "")}`}
+              onKeepHistory={(on) => (on ? void startHistory() : stopHistory())}
               snapshots={history.snapshots}
               commits={history.commits}
               baselineRef={baseline?.ref ?? null}
@@ -1444,6 +1516,13 @@ export function App() {
         </div>
       </main>
 
+      {askHistory && history?.companion && (
+        <KeepHistoryDialog
+          companion={history.companion}
+          onKeep={(versions) => void setKeepHistory(true, versions)}
+          onCancel={() => setAskHistory(false)}
+        />
+      )}
       {palette === "commands" && (
         <Palette
           items={commandItems}

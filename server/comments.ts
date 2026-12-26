@@ -2,26 +2,27 @@
 // (exact quote plus surrounding context), so it survives edits around it.
 // The server doesn't track positions; the editor re-anchors on every change.
 //
-// Threads live in the doc's git repo, beside the doc's own history:
-// <repo>/.comments/<path in repo>.json, meant to be committed with the doc.
-// The markdown file itself stays clean. A doc outside a repo can't be
-// commented on: it has no threads, and starting one is refused.
+// Threads live in the doc's companion file, <name>.history.html beside it
+// (companion.ts), meant to be committed with the doc. The markdown file itself
+// stays clean. With history on, every thread is kept. With it off, or before
+// the user has been asked, a resolved thread is removed. A doc outside a repo
+// can't be commented on: it has no threads, and starting one is refused.
 //
-// The repo's file can change under the server (a pull, a branch switch), so
-// it's re-read whenever its modification time isn't the one last seen.
+// Docs commented on before companion files have theirs in
+// <repo>/.comments/<path in repo>.json, resolved ones included. That file stays
+// in use until the user says whether to keep history (setHistory).
 
+import { existsSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmdirSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+  after,
+  historySetting,
+  type LogEvent,
+  normalize,
+  parseEvents,
+  threadsOf,
+  withThreads,
+} from "../shared/companion";
 import {
   THUMBS_UP,
   type Anchor,
@@ -30,6 +31,18 @@ import {
   type Thread,
   type ThreadState,
 } from "../shared/types";
+import {
+  CompanionError,
+  companionsIn,
+  docOf,
+  type Place,
+  placeOf,
+  readCompanion,
+  SIDECAR_DIR,
+  stampOf,
+  updateCompanion,
+  writeAtomic,
+} from "./companion";
 import { repoRootOf } from "./files";
 import { earlierPaths, indexStamp } from "./git";
 import { DATA_DIR, REPO_ROOT, randomId, readJSON } from "./store";
@@ -42,27 +55,47 @@ type StoredFile = {
   threads: Omit<Thread, "path">[];
 };
 
-/** `file` is "" for a doc outside a repo, which has no threads. */
-type Loaded = { doc: string; file: string; threads: Thread[]; mtime: number };
+type Loaded = {
+  doc: string;
+  /** Null for a doc outside a repo, which has no threads */
+  place: Place | null;
+  /** Threads are kept in the .comments JSON, until the user has been asked about history */
+  legacy: boolean;
+  threads: Thread[];
+  stamp: string;
+};
 
-/** A comments file whose doc is gone from the repo: moved, renamed or deleted. */
+/** Comments (and history) whose doc is gone from the repo: moved, renamed or deleted. */
 export type Orphan = {
   /** The doc's old path in the repo */
   path: string;
   threads: Omit<Thread, "path">[];
+  /** Its companion file keeps history */
+  history: boolean;
 };
 
-const SIDECAR_DIR = ".comments";
+type Stray = { path: string; threads: Thread[]; json?: string; companion?: string };
+
+export type CompanionState = {
+  /** The companion file's path in the repo */
+  file: string;
+  /** What the user chose, or null when they haven't been asked */
+  history: boolean | null;
+  /** Resolved threads, which saying no to history would remove */
+  resolved: number;
+};
 
 export const NEEDS_REPO = "Comments need a git repo, and this file isn't in one.";
 
-const real = (p: string) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
+const storedThreads = (json: string): Omit<Thread, "path">[] => {
+  const t = readJSON<StoredFile | null>(json, null)?.threads;
+  return Array.isArray(t) ? t : [];
 };
+
+const newId = () => randomId("e");
+/** The same threads as log events, all of them, resolved included. */
+const asEvents = (threads: Omit<Thread, "path">[]) =>
+  withThreads([], threads as Thread[], true, { newId });
 
 const mtimeOf = (p: string) => {
   try {
@@ -71,13 +104,6 @@ const mtimeOf = (p: string) => {
     return 0;
   }
 };
-
-function writeAtomic(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, path);
-}
 
 function* jsonFiles(dir: string): Generator<string> {
   let names: string[];
@@ -117,16 +143,13 @@ export class CommentStore {
     if (repoRoot) {
       const dir = join(repoRoot, SIDECAR_DIR);
       for (const f of jsonFiles(dir)) this.load(join(repoRoot, relative(dir, f).replace(/\.json$/, "")));
+      for (const f of companionsIn(repoRoot)) this.load(docOf(f));
     }
   }
 
-  /** Where a doc's threads are stored, and the doc's path as recorded there; null outside a repo. */
-  location(doc: string): { file: string; path: string } | null {
-    const root = this.rootOf(doc);
-    if (!root) return null;
-    const rel = relative(real(root), real(doc));
-    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
-    return { file: join(root, SIDECAR_DIR, `${rel}.json`), path: rel.split(sep).join("/") };
+  /** Where a doc's threads are stored; null outside a repo. */
+  location(doc: string): Place | null {
+    return placeOf(doc, this.rootOf);
   }
 
   /** Whether threads can be started on this doc: it's in a git repo. */
@@ -135,44 +158,162 @@ export class CommentStore {
   }
 
   private load(doc: string): Loaded {
-    const file = this.location(doc)?.file ?? "";
-    const mtime = file ? mtimeOf(file) : 0;
+    const place = this.location(doc);
+    const stamp = place ? `${stampOf(place.file)}|${stampOf(place.json)}` : "";
     const cached = this.loaded.get(doc);
-    if (cached && cached.file === file && cached.mtime === mtime) return cached;
+    if (cached && cached.place?.file === place?.file && cached.stamp === stamp) return cached;
 
-    const stored = file ? readJSON<StoredFile | null>(file, null) : null;
-    const threads: Thread[] = (stored?.threads ?? []).map((t) => ({ ...t, path: doc }));
+    const companion = place && readCompanion(place.file);
+    const json = place ? storedThreads(place.json) : [];
+    const asked = historySetting(companion?.events ?? []) !== undefined;
+    const legacy = !asked && !!place && existsSync(place.json);
+    // Merging a branch that still had the JSON can leave both files.
+    const threads = companion
+      ? threadsOf(normalize([...companion.events, ...asEvents(json)]), doc)
+      : json.map((t) => ({ ...t, path: doc }));
     if (cached) for (const t of cached.threads) this.threadDoc.delete(t.id);
     for (const t of threads) this.threadDoc.set(t.id, doc);
-    const l: Loaded = { doc, file, threads, mtime };
+    const l: Loaded = { doc, place, legacy, threads, stamp };
     this.loaded.set(doc, l);
     return l;
   }
 
-  private persist(l: Loaded): void {
-    const loc = this.location(l.doc);
-    if (!loc) return;
-    const { path } = loc;
-    if (!l.threads.length) {
-      // No threads left: no file, rather than an empty one in the repo.
-      if (existsSync(l.file)) {
-        unlinkSync(l.file);
-        this.pruneEmptyDirs(dirname(l.file));
-      }
-      l.mtime = 0;
-      return;
+  /** `by` is who resolved or reopened a thread, for the history. */
+  private persist(l: Loaded, by?: "you" | "claude"): void {
+    const { place } = l;
+    if (!place) return;
+    try {
+      this.write(l, place, by);
+    } catch (e) {
+      this.loaded.delete(l.doc); // not saved, so not to be shown as if it were
+      throw e;
     }
+    l.stamp = `${stampOf(place.file)}|${stampOf(place.json)}`;
+    this.remember(l.doc);
+  }
+
+  private write(l: Loaded, place: Place, by?: "you" | "claude"): void {
+    if (l.legacy) {
+      const beside = readCompanion(place.file);
+      if (beside) updateCompanion(place, (was) => was); // throws, before anything is written, if it can't be changed
+      this.writeJson(place, l.threads);
+      if (beside) this.dropMoved(place);
+    } else {
+      let history = false;
+      updateCompanion(place, (was) => {
+        const events = normalize([...was, ...asEvents(storedThreads(place.json))]);
+        history = historySetting(events) === true;
+        return withThreads(events, l.threads, history, { newId, by });
+      });
+      if (!history) {
+        for (const t of l.threads) if (t.state === "resolved") this.threadDoc.delete(t.id);
+        l.threads = l.threads.filter((t) => t.state !== "resolved");
+      }
+    }
+  }
+
+  // The threads of a companion file merged in beside the JSON are in the JSON
+  // now. What else it holds stays: ids of closed threads, lines that don't
+  // parse, and kinds of event this version doesn't know.
+  private dropMoved(place: Place): void {
+    const kinds = ["thread", "message", "status", "rewrite", "react", "resolved", "reopened", "done"];
+    updateCompanion(place, (was) => {
+      const moved = new Set(threadsOf(was).map((t) => t.id));
+      return was.filter((e) => !("t" in e && moved.has(e.t) && kinds.includes(e.type)));
+    });
+    const left = readCompanion(place.file);
+    if (left && !left.events.length && !left.bad.length) unlinkSync(place.file);
+  }
+
+  private remember(doc: string): void {
+    if (this.known.has(doc)) return;
+    this.known.add(doc);
+    writeAtomic(this.knownFile, JSON.stringify([...this.known], null, 2));
+  }
+
+  private writeJson(place: Place, threads: Omit<Thread, "path">[]): void {
+    // No threads left: no file, rather than an empty one in the repo.
+    if (!threads.length) return this.removeJson(place.json);
     const stored: StoredFile = {
       version: 1,
-      path,
-      threads: l.threads.map(({ path: _, ...t }) => t),
+      path: place.path,
+      threads: threads.map((t) => {
+        const { path: _, ...rest } = t as Thread;
+        return rest;
+      }),
     };
-    writeAtomic(l.file, `${JSON.stringify(stored, null, 2)}\n`);
-    l.mtime = mtimeOf(l.file);
-    if (!this.known.has(l.doc)) {
-      this.known.add(l.doc);
-      writeAtomic(this.knownFile, JSON.stringify([...this.known], null, 2));
-    }
+    writeAtomic(place.json, `${JSON.stringify(stored, null, 2)}\n`);
+  }
+
+  private removeJson(json: string): void {
+    if (!existsSync(json)) return;
+    unlinkSync(json);
+    this.pruneEmptyDirs(dirname(json));
+  }
+
+  /** What the doc's companion file holds, or null outside a repo. */
+  companion(doc: string): CompanionState | null {
+    const place = this.location(doc);
+    if (!place) return null;
+    return {
+      file: relative(place.root, place.file).split(sep).join("/"),
+      history: historySetting(readCompanion(place.file)?.events ?? []) ?? null,
+      resolved: this.load(doc).threads.filter((t) => t.state === "resolved").length,
+    };
+  }
+
+  /**
+   * The user's answer on whether the companion file keeps history. Threads
+   * still in the .comments JSON move into it (with history off, only the open
+   * ones), and so do `edits` when it's on. The JSON is deleted once the new
+   * file has been read back with everything it should hold.
+   */
+  setHistory(doc: string, on: boolean, edits: LogEvent[] = []): void {
+    const place = this.location(doc);
+    if (!place) throw new CompanionError("History in a companion file needs a git repo.");
+    const json = storedThreads(place.json);
+    // Unreadable isn't empty: moving nothing and deleting it would lose the lot.
+    if (existsSync(place.json) && !Array.isArray(readJSON<StoredFile | null>(place.json, null)?.threads))
+      throw new CompanionError(`${relative(place.root, place.json)} can't be read, so nothing was moved.`);
+    let wrote: LogEvent[] = [];
+    updateCompanion(place, (was) => {
+      const events = normalize([...was, ...asEvents(json), ...(on ? edits : [])]);
+      const setting = events.find((e) => e.type === "history");
+      const now = after(setting?.upd ?? setting?.ts);
+      const rest = events.filter((e) => e.type !== "history");
+      wrote = withThreads(
+        [{ id: "history", ts: setting?.ts ?? now, upd: now, type: "history", on }, ...rest],
+        threadsOf(events, doc),
+        on,
+        { newId },
+      );
+      return wrote;
+    });
+    this.verify(place, wrote, on ? json : json.filter((t) => t.state !== "resolved"));
+    this.removeJson(place.json);
+    this.remember(doc);
+  }
+
+  // Reads the file back from disk, past the cache: it has every line that was
+  // to be written, and every message from the JSON.
+  private verify(place: Place, wrote: LogEvent[], json: Omit<Thread, "path">[]): void {
+    const { events } = parseEvents(readFileSync(place.file, "utf8"));
+    const closed = new Set(events.flatMap((e) => (e.type === "closed" ? [e.t] : [])));
+    const messages = new Set(threadsOf(events).flatMap((t) => t.messages.map((m) => m.id)));
+    if (
+      JSON.stringify(events) !== JSON.stringify(normalize(wrote)) ||
+      json.some((t) => !closed.has(t.id) && t.messages.some((m) => !messages.has(m.id)))
+    )
+      throw new CompanionError(
+        `${basename(place.file)} didn't come back as written, so the old comments file was kept.`,
+      );
+  }
+
+  /** Moves in a .comments JSON that came back (a merge) after the user had answered. */
+  absorb(doc: string): void {
+    const c = this.companion(doc);
+    const json = this.location(doc)?.json;
+    if (c && c.history !== null && json && existsSync(json)) this.setHistory(doc, c.history);
   }
 
   // Removes the folders under .comments/ that deleting a file left empty.
@@ -188,60 +329,111 @@ export class CommentStore {
     }
   }
 
-  /** The comments files in this doc's repo that have lost their doc. */
-  orphans(doc: string): Orphan[] {
-    const root = this.location(doc) && this.rootOf(doc);
+  /** Everything in this doc's repo that has lost its doc. */
+  private strays(doc: string): Stray[] {
+    const root = this.location(doc)?.root;
     if (!root) return [];
+    const out = new Map<string, Stray>();
+    const at = (path: string) => {
+      const p = path.split(sep).join("/");
+      if (!out.has(p)) out.set(p, { path: p, threads: [] });
+      return out.get(p)!;
+    };
     const dir = join(root, SIDECAR_DIR);
-    const out: Orphan[] = [];
     for (const f of jsonFiles(dir)) {
       const path = relative(dir, f).replace(/\.json$/, "");
-      if (existsSync(join(root, path))) continue;
-      const threads = readJSON<StoredFile | null>(f, null)?.threads;
-      if (Array.isArray(threads) && threads.length)
-        out.push({ path: path.split(sep).join("/"), threads });
+      if (existsSync(join(root, path)) || !storedThreads(f).length) continue;
+      Object.assign(at(path), { json: f });
     }
-    return out.sort((a, b) => a.path.localeCompare(b.path));
+    for (const f of companionsIn(root)) {
+      if (existsSync(docOf(f))) continue;
+      Object.assign(at(relative(root, docOf(f))), { companion: f });
+    }
+    for (const s of out.values())
+      s.threads = threadsOf(
+        normalize([
+          ...(s.companion ? readCompanion(s.companion)!.events : []),
+          ...(s.json ? asEvents(storedThreads(s.json)) : []),
+        ]),
+      );
+    return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /** The comments in this doc's repo that have lost their doc. */
+  orphans(doc: string): Orphan[] {
+    return this.strays(doc)
+      .filter((s) => s.threads.length)
+      .map(({ path, threads, companion }) => ({
+        path,
+        threads: threads.map(({ path: _, ...t }) => t),
+        history: !!companion && historySetting(readCompanion(companion)!.events) === true,
+      }));
   }
 
   /**
-   * Moves an orphaned comments file to this doc, after any threads it already
-   * has. False when `from` isn't one of the doc's orphans.
+   * Moves what a doc left behind to this doc, after any threads it already
+   * has. False when `from` left nothing behind.
    */
   attach(doc: string, from: string): boolean {
-    const orphan = this.orphans(doc).find((o) => o.path === from);
-    const root = this.rootOf(doc);
-    if (!orphan || !root) return false;
-    const oldFile = join(root, SIDECAR_DIR, `${from}.json`);
-    // Forget the old doc first, so its threads aren't found under both paths.
+    const stray = this.strays(doc).find((s) => s.path === from);
+    const place = this.location(doc);
+    if (!stray || !place) return false;
+    const mine = readCompanion(place.file);
+    const theirs = stray.companion ? readCompanion(stray.companion)!.events : [];
+    const setting = historySetting(mine?.events ?? []);
+
+    // Nothing may be lost on the way: resolved threads when nobody has said
+    // they can go, or a history this doc was told not to keep.
+    const unasked = `Say first whether to keep history for ${basename(doc)}, then attach.`;
+    if (stray.json && mine && setting === undefined && storedThreads(stray.json).some((t) => t.state === "resolved"))
+      throw new CompanionError(unasked);
+    if (stray.companion && existsSync(place.json)) throw new CompanionError(unasked);
+    if (setting === false && historySetting(theirs))
+      throw new CompanionError(
+        `${from} kept its history and ${basename(doc)} doesn't. Turn history on for it first, then attach.`,
+      );
+
+    if (stray.companion || mine) {
+      updateCompanion(place, (was) => {
+        // The doc's own setting stands if it has one.
+        const other = setting === undefined ? theirs : theirs.filter((e) => e.type !== "history");
+        const events = normalize([
+          ...was,
+          ...other,
+          ...(stray.json ? asEvents(storedThreads(stray.json)) : []),
+        ]);
+        return withThreads(events, threadsOf(events), historySetting(events) === true, { newId });
+      });
+    } else {
+      const own = storedThreads(place.json);
+      const have = new Set(own.map((t) => t.id));
+      this.writeJson(place, [...own, ...storedThreads(stray.json!).filter((t) => !have.has(t.id))]);
+    }
+    // The new file is written before the old one goes, so a crash loses nothing.
+    if (stray.json) this.removeJson(stray.json);
+    if (stray.companion) unlinkSync(stray.companion);
+    // Forget the old doc, so its threads aren't found under both paths.
+    const old = join(place.root, from);
     for (const [key, l] of this.loaded) {
-      if (l.file !== oldFile && key !== join(root, from)) continue;
+      if (key !== old && l.place?.path !== from) continue;
       for (const t of l.threads) this.threadDoc.delete(t.id);
       this.loaded.delete(key);
       this.known.delete(key);
     }
-    const l = this.load(doc);
-    const have = new Set(l.threads.map((t) => t.id));
-    l.threads.push(
-      ...orphan.threads.filter((t) => !have.has(t.id)).map((t) => ({ ...t, path: doc })),
-    );
-    for (const t of l.threads) this.threadDoc.set(t.id, doc);
-    // The new file is written before the old one goes, so a crash loses nothing.
-    this.persist(l);
-    unlinkSync(oldFile);
-    this.pruneEmptyDirs(dirname(oldFile));
+    this.load(doc);
+    this.remember(doc);
     return true;
   }
 
   /**
-   * For a doc with no comments file: takes over the one git says belonged to
-   * it under an earlier name. Returns that name. The history is searched only
+   * For a doc with no comments or companion file: takes over the one git says
+   * belonged to it under an earlier name. Returns that name. The history is searched only
    * when the repo has an orphan to look for, and once until either changes.
    */
   followRename(doc: string, earlier: (doc: string) => string[] = earlierPaths): string | null {
     const loc = this.location(doc);
-    if (!loc || existsSync(loc.file) || !existsSync(doc)) return null;
-    const orphans = new Set(this.orphans(doc).map((o) => o.path));
+    if (!loc || existsSync(loc.file) || existsSync(loc.json) || !existsSync(doc)) return null;
+    const orphans = new Set(this.strays(doc).map((o) => o.path));
     if (!orphans.size) return null;
     const basis = JSON.stringify([indexStamp(doc), ...orphans]);
     if (this.notRenamed.get(doc) === basis) return null;
@@ -308,7 +500,7 @@ export class CommentStore {
     const f = this.find(id);
     if (!f) return undefined;
     const { l, t } = f;
-    const now = new Date().toISOString();
+    const now = after(t.messages[t.messages.length - 1]?.ts);
     t.messages.push({ id: randomId("m"), author, body, ts: now });
     t.updatedAt = now;
     if (author === "you") {
@@ -403,13 +595,14 @@ export class CommentStore {
     return { thread: f.t, message: m };
   }
 
-  setState(id: string, state: ThreadState): Thread | undefined {
+  /** The thread as it now is, even when resolving it removed it from the file. */
+  setState(id: string, state: ThreadState, by?: "you" | "claude"): Thread | undefined {
     const f = this.find(id);
     if (!f) return undefined;
     f.t.state = state;
     if (state !== "waiting") delete f.t.pendingEdit;
     f.t.updatedAt = new Date().toISOString();
-    this.persist(f.l);
+    this.persist(f.l, by);
     return f.t;
   }
 
@@ -446,7 +639,10 @@ export const undelivered: CommentStore["undelivered"] = (...a) => store.undelive
 export const markDone = (id: string) => store.markDone(id);
 export const react = (id: string, messageId: string, on: boolean) =>
   store.react(id, messageId, on);
-export const setState = (id: string, state: ThreadState) => store.setState(id, state);
+export const setState: CommentStore["setState"] = (...a) => store.setState(...a);
+export const companion = (doc: string) => store.companion(doc);
+export const absorb = (doc: string) => store.absorb(doc);
+export const setHistory: CommentStore["setHistory"] = (...a) => store.setHistory(...a);
 export const updateAnchor = (id: string, anchor: Anchor) => store.updateAnchor(id, anchor);
 export const deleteThread = (id: string) => store.deleteThread(id);
 
