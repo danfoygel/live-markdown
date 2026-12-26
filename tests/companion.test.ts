@@ -268,6 +268,26 @@ describe("moving in the older comments file", () => {
     expect(make().threadsFor(doc)).toHaveLength(3);
   });
 
+  test("beside a new file, only that file's threads move out of it", () => {
+    const s = make();
+    const mine = s.createThread(doc, anchor, "new");
+    const shut = s.createThread(doc, anchor, "shut");
+    s.setState(shut.id, "resolved");
+    const future = '{"id":"p_1","ts":"2026-12-01T00:00:00.000Z","type":"proposal","t":"p"},';
+    writeFileSync(file(), text().replace("\nnull\n", `\n${future}\n{"id":"broken\nnull\n`));
+    legacy();
+    s.addMessage(mine.id, "claude", "a");
+    expect(text()).toContain(future);
+    expect(text()).toContain('{"id":"broken');
+    expect(events().map((e) => e.id).sort()).toEqual(["p_1", `x_${shut.id}`].sort());
+    expect(make().getThread(mine.id)?.messages).toHaveLength(2);
+    s.deleteThread(mine.id);
+    expect(make().getThread(mine.id)).toBeUndefined();
+    s.setHistory(doc, true);
+    expect(text()).toContain(future);
+    expect(make().threadsFor(doc)).toHaveLength(2);
+  });
+
   test("one that comes back after the answer is taken in", () => {
     const s = make();
     s.setHistory(doc, true);

@@ -192,9 +192,10 @@ export class CommentStore {
 
   private write(l: Loaded, place: Place, by?: "you" | "claude"): void {
     if (l.legacy) {
+      const beside = readCompanion(place.file);
+      if (beside) updateCompanion(place, (was) => was); // throws, before anything is written, if it can't be changed
       this.writeJson(place, l.threads);
-      // Its threads are in the JSON now, and it held nothing else.
-      if (readCompanion(place.file)) unlinkSync(place.file);
+      if (beside) this.dropMoved(place);
     } else {
       let history = false;
       updateCompanion(place, (was) => {
@@ -207,6 +208,19 @@ export class CommentStore {
         l.threads = l.threads.filter((t) => t.state !== "resolved");
       }
     }
+  }
+
+  // The threads of a companion file merged in beside the JSON are in the JSON
+  // now. What else it holds stays: ids of closed threads, lines that don't
+  // parse, and kinds of event this version doesn't know.
+  private dropMoved(place: Place): void {
+    const kinds = ["thread", "message", "status", "rewrite", "react", "resolved", "reopened", "done"];
+    updateCompanion(place, (was) => {
+      const moved = new Set(threadsOf(was).map((t) => t.id));
+      return was.filter((e) => !("t" in e && moved.has(e.t) && kinds.includes(e.type)));
+    });
+    const left = readCompanion(place.file);
+    if (left && !left.events.length && !left.bad.length) unlinkSync(place.file);
   }
 
   private remember(doc: string): void {
