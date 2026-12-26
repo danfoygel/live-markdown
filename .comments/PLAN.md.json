@@ -1,0 +1,529 @@
+{
+  "version": 1,
+  "path": "PLAN.md",
+  "threads": [
+    {
+      "id": "t_4843fda9",
+      "anchor": {
+        "exact": "modes",
+        "prefix": "Summary\n\nEach document gets two ",
+        "suffix": ":\n\nEdit mode works as the editor",
+        "start": 266
+      },
+      "messages": [
+        {
+          "id": "m_b43d3c44",
+          "author": "you",
+          "body": "New approach - there are separate modes for the human and the agent.  Each one can be one of edit/review/comment.",
+          "ts": "2026-12-24T16:24:01.140Z"
+        },
+        {
+          "id": "m_ce60b625",
+          "author": "claude",
+          "body": "Rewrote feature 1 around this. I took each mode as governing that party's own changes: edit lands directly, review means the other side must approve, comment means threads only. Is that what you meant by review? I also added an open question about how to hold Claude to its mode.",
+          "ts": "2026-12-24T16:24:12.146Z",
+          "reaction": "up"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_2e49b003",
+      "createdAt": "2026-12-24T16:24:01.140Z",
+      "updatedAt": "2026-12-24T16:28:29.469Z"
+    },
+    {
+      "id": "t_b4eafda0",
+      "anchor": {
+        "exact": "browser",
+        "prefix": ", not overwritten.\n\nOpened in a ",
+        "suffix": ", it's a viewer. It shows a time",
+        "start": 3210
+      },
+      "messages": [
+        {
+          "id": "m_760b7052",
+          "author": "you",
+          "body": "If it's just an HTML file in github, it won't get rendered.  How can we fix this to make it easy to view?",
+          "ts": "2026-12-24T16:24:39.409Z"
+        },
+        {
+          "id": "m_8c2e7fad",
+          "author": "claude",
+          "body": "I suggest making it a Markdown file instead, `PLAN.history.md`, which GitHub renders. It would show a timeline with each thread in a collapsible section and each edit as a colored diff, with the raw data in hidden HTML comments. The catch: GitHub runs no scripts, so stepping through old versions of the doc would happen in the local editor, and GitHub may not render a very large file.\n\nThe alternative that keeps HTML is GitHub Pages, but it needs setup in every repo, and the site is normally public even if the repo is private. Thumbs-up and I will rewrite feature 2 around the Markdown file.",
+          "ts": "2026-12-24T16:24:46.564Z"
+        },
+        {
+          "id": "m_07280af7",
+          "author": "you",
+          "body": "No, markdown won't work, because I want nicer diff rendering inside the HTML.\n\nIs there really no way to have private Github pages?",
+          "ts": "2026-12-24T16:36:53.117Z"
+        },
+        {
+          "id": "m_6081e3ef",
+          "author": "claude",
+          "body": "HTML it is. Private Pages do exist, but only for organizations on GitHub Enterprise Cloud, where anyone who can read the repo can view the site. On other plans the site is public.\n\nI suggest not hosting it by default. Anyone who can see a private repo can also download the file and open it, with nothing to set up. The first line of the file could say so, since that is what GitHub shows: \"Download this file and open it in a browser to read it.\"\n\nIf you want a link people can click, Cloudflare Pages behind a login is an option (its free plan covers teams under 50), but it means setup per repo and giving Cloudflare a copy of the history. Go with download only for now?\n\nSources: https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/changing-the-visibility-of-your-github-pages-site and https://www.cloudflare.com/plans/sase-zero-trust.md",
+          "ts": "2026-12-24T16:37:10.544Z"
+        },
+        {
+          "id": "m_48493f28",
+          "author": "you",
+          "body": "Hmm... interesting.  Could we build a chrome extension that renders HTML files in github?",
+          "ts": "2026-12-24T16:40:36.583Z"
+        },
+        {
+          "id": "m_efe044c4",
+          "author": "claude",
+          "body": "Yes, and it would work with private repos, since it can fetch the file using your own GitHub sign-in. On a `.history.html` page it would add a \"View history\" button that opens the viewer.\n\nI would have the extension carry its own copy of the viewer and read only the data from the file. Then it never runs code from a repo, which matters because it works while you are signed in to GitHub.\n\nThe catch: everyone who wants to view that way has to install it (loaded by hand, or from the Chrome Web Store, which needs a developer account), and GitHub page changes can break it. Others can still download the file. Thumbs-up and I will add it to feature 2 in the plan, to build after the viewer exists.",
+          "ts": "2026-12-24T16:41:37.814Z"
+        },
+        {
+          "id": "m_7c0feddc",
+          "author": "you",
+          "body": "No, I want the HTML to be self-contained so that someone without the extension can see exactly the same content.  The only thing that the extension does is render - think of it like \"Github Pages for private repos\"",
+          "ts": "2026-12-24T16:43:23.014Z"
+        },
+        {
+          "id": "m_dc4acd00",
+          "author": "claude",
+          "body": "Got it: the file stays self-contained and the extension only renders it. Added to feature 2 as \"Viewing on GitHub\". One safeguard I included: the file runs in a sandbox, so scripts from a repo cannot use your GitHub sign-in. It looks the same either way.",
+          "ts": "2026-12-24T16:43:31.021Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_a1dbca63",
+      "createdAt": "2026-12-24T16:24:39.409Z",
+      "updatedAt": "2026-12-24T16:43:31.021Z",
+      "done": false
+    },
+    {
+      "id": "t_59842de6",
+      "anchor": {
+        "exact": "Everything is committed",
+        "prefix": "erns to settle before building\n\n",
+        "suffix": ", including deleted text. Every ",
+        "start": 5072
+      },
+      "messages": [
+        {
+          "id": "m_d8671592",
+          "author": "you",
+          "body": "Let's change the skill so that the first time the editor is used on a file, the user is asked whether the companion history file should be created and maintained.  As part of that question, clearly state this warning.",
+          "ts": "2026-12-24T16:26:12.097Z"
+        },
+        {
+          "id": "m_bbcb14e0",
+          "author": "claude",
+          "body": "Added to the plan as \"Asking first\", with the warning in the question. I have not changed the skill itself yet: the history file does not exist, so the question would offer something that cannot be created. It would ship with feature 2. I assumed that on a no, comments stay in `.comments/` as they do now. Is that right?",
+          "ts": "2026-12-24T16:26:20.135Z"
+        },
+        {
+          "id": "m_18ee4346",
+          "author": "claude",
+          "body": "Superseded by your newer comment: the companion file always exists, and the first-use question is whether it includes history. The warning is still part of it.",
+          "ts": "2026-12-24T16:34:39.391Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_bc93bd26",
+      "createdAt": "2026-12-24T16:26:12.097Z",
+      "updatedAt": "2026-12-24T16:34:39.391Z"
+    },
+    {
+      "id": "t_53296bf3",
+      "anchor": {
+        "exact": "The server could follow git mv, or offer to re-attach ",
+        "prefix": "ing a doc orphans its comments. ",
+        "suffix": "orphaned threads. Feature 2 chan",
+        "start": 7477
+      },
+      "messages": [
+        {
+          "id": "m_cdb4fe9f",
+          "author": "you",
+          "body": "Yes, let's do tht",
+          "ts": "2026-12-24T16:26:41.992Z"
+        },
+        {
+          "id": "m_9ea33e98",
+          "author": "claude",
+          "body": "The plan now says to do both: follow git renames automatically, and offer to re-attach when git cannot tell. I can build it now. When you open a doc with no comments file, the server would look for a git rename and move the comments file to match. Otherwise the editor would list comments files whose doc is gone and let you pick one. It is a modest change to the server and the comment margin, plus tests, and feature 2 could reuse the rename check. Thumbs-up and I will build it.",
+          "ts": "2026-12-24T16:26:50.052Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_e92e85da",
+          "author": "claude",
+          "body": "Built and tested, on this branch. Comments follow a git rename when you open the renamed doc. After a plain move, the editor offers to attach them if they quote text in the doc, and the commands list can attach any left-behind comments file. You will see it in your editor once the branch is merged and the server restarted.",
+          "ts": "2026-12-24T16:41:37.775Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_0087f333",
+      "createdAt": "2026-12-24T16:26:41.992Z",
+      "updatedAt": "2026-12-24T16:41:37.775Z"
+    },
+    {
+      "id": "t_0b789d92",
+      "anchor": {
+        "exact": "threads",
+        "prefix": "uld offer to re-attach orphaned ",
+        "suffix": ". Feature 2 changes where commen",
+        "start": 7715
+      },
+      "messages": [
+        {
+          "id": "m_b5c709d4",
+          "author": "you",
+          "body": "They're not threads.",
+          "ts": "2026-12-24T16:27:17.178Z"
+        },
+        {
+          "id": "m_57a78f5c",
+          "author": "claude",
+          "body": "Right, what gets re-attached is the whole comments file. Fixed the wording here.",
+          "ts": "2026-12-24T16:27:20.897Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_3f9619a9",
+      "createdAt": "2026-12-24T16:27:17.178Z",
+      "updatedAt": "2026-12-24T16:27:20.898Z"
+    },
+    {
+      "id": "t_c6f298f4",
+      "anchor": {
+        "exact": "The editor could mark the edit as delivered",
+        "prefix": "n screen says the diff arrived. ",
+        "suffix": ", much as it already marks comme",
+        "start": 7940
+      },
+      "messages": [
+        {
+          "id": "m_1ab20c9b",
+          "author": "you",
+          "body": "Yes",
+          "ts": "2026-12-24T16:27:36.203Z"
+        },
+        {
+          "id": "m_f9b61376",
+          "author": "claude",
+          "body": "To build it: beside \"Claude watching\", the top bar would briefly show \"Edit sent\" when your change goes out, then \"Edit seen\" once Claude opens the notice. The second step is a real signal, since Claude has to fetch the full text of each edit from the server. It is a small change to the server and top bar, plus tests. Thumbs-up and I will build it.",
+          "ts": "2026-12-24T16:27:43.647Z"
+        },
+        {
+          "id": "m_e5bd05e3",
+          "author": "claude",
+          "body": "Update: comments have the same gap, so I would build this for both. Edits would show \"sent\" then \"seen\" in the top bar, and comments would show it on their card. A thumbs-up on this message covers both.",
+          "ts": "2026-12-24T16:27:59.501Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_43abfd83",
+          "author": "claude",
+          "body": "Built and tested, on this branch: \"Sent\" then \"Seen\" on comment cards, and \"Edit sent\" then \"Edit seen\" in the top bar.",
+          "ts": "2026-12-24T16:41:37.785Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_4fd8d5db",
+      "createdAt": "2026-12-24T16:27:36.203Z",
+      "updatedAt": "2026-12-24T16:41:37.785Z"
+    },
+    {
+      "id": "t_6cd7f60f",
+      "anchor": {
+        "exact": "much as it already marks comments",
+        "prefix": "uld mark the edit as delivered, ",
+        "suffix": ".\n\nRe-run the inbox spike after ",
+        "start": 7986
+      },
+      "messages": [
+        {
+          "id": "m_4364501c",
+          "author": "you",
+          "body": "How does it do that?",
+          "ts": "2026-12-24T16:27:51.460Z"
+        },
+        {
+          "id": "m_90751e58",
+          "author": "claude",
+          "body": "It does not, really: the plan was wrong. The server records each comment as waiting or delivered, but the editor never shows that. All you see is the check mark or reply once Claude has handled it. I corrected the item to cover both comments and edits.",
+          "ts": "2026-12-24T16:27:59.490Z",
+          "reaction": "up"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_1b78377e",
+      "createdAt": "2026-12-24T16:27:51.460Z",
+      "updatedAt": "2026-12-24T16:41:37.805Z"
+    },
+    {
+      "id": "t_a50500ee",
+      "anchor": {
+        "exact": "Re-run the inbox spike ",
+        "prefix": "rk both as sent, then as seen.\n\n",
+        "suffix": "after each Claude Code upgrade (",
+        "start": 8110
+      },
+      "messages": [
+        {
+          "id": "m_9e3c4826",
+          "author": "you",
+          "body": "How would we automate/schedule this?",
+          "ts": "2026-12-24T16:28:12.038Z"
+        },
+        {
+          "id": "m_521c9f4c",
+          "author": "claude",
+          "body": "I would not schedule it. Every comment you leave is already a live test: your comments today reached me on 2.1.355, so that version works (added to the plan).\n\nWhat is missing is noticing a failure. The \"seen\" mark proposed above would cover that: if Claude has not opened a notice after, say, 10 minutes, the editor would warn \"Claude may not be receiving comments\" and suggest asking Claude to check for them. A long-running task could also trigger it, so it would be worded as a maybe. Thumbs-up and I will replace this manual task with that in the plan, and build it along with the \"seen\" mark once you approve that one.",
+          "ts": "2026-12-24T16:28:21.502Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_c083b0ff",
+          "author": "claude",
+          "body": "Built and tested: after 10 minutes with nothing read, the top bar says \"Claude may not be receiving comments\", with a line to say in its chat. I removed the manual task from the plan.",
+          "ts": "2026-12-24T16:41:37.795Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_985c114c",
+      "createdAt": "2026-12-24T16:28:12.038Z",
+      "updatedAt": "2026-12-24T16:41:37.795Z"
+    },
+    {
+      "id": "t_a242f38b",
+      "anchor": {
+        "exact": "remembered per document",
+        "prefix": "en questions\n\nAre the two modes ",
+        "suffix": ", or set for each session? Which",
+        "start": 1921
+      },
+      "messages": [
+        {
+          "id": "m_6cfc755f",
+          "author": "you",
+          "body": "Yes",
+          "ts": "2026-12-24T16:30:27.644Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_9e3f9ca2",
+      "createdAt": "2026-12-24T16:30:27.644Z",
+      "updatedAt": "2026-12-24T16:30:32.054Z",
+      "done": true
+    },
+    {
+      "id": "t_90f91464",
+      "anchor": {
+        "exact": "Which modes does a new document start in?",
+        "prefix": " for the user.\n\nOpen questions\n\n",
+        "suffix": "\n\nWhat keeps Claude to its mode?",
+        "start": 1944
+      },
+      "messages": [
+        {
+          "id": "m_b60c331f",
+          "author": "claude",
+          "body": "I suggest both in edit, so nothing changes until you switch. OK?",
+          "ts": "2026-12-24T16:30:32.084Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_094f0751",
+          "author": "claude",
+          "body": "Added to the summary, and removed the question.",
+          "ts": "2026-12-24T16:31:44.009Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_9e3f9ca2",
+      "createdAt": "2026-12-24T16:30:32.084Z",
+      "updatedAt": "2026-12-24T16:31:44.010Z"
+    },
+    {
+      "id": "t_33917e84",
+      "anchor": {
+        "exact": "In the document's history file",
+        "prefix": "e are pending proposals stored? ",
+        "suffix": " (feature 2), so they're committ",
+        "start": 2166
+      },
+      "messages": [
+        {
+          "id": "m_211b922b",
+          "author": "you",
+          "body": "Yes",
+          "ts": "2026-12-24T16:31:58.295Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_63a0c4de",
+      "createdAt": "2026-12-24T16:31:58.295Z",
+      "updatedAt": "2026-12-24T16:32:04.502Z",
+      "done": true
+    },
+    {
+      "id": "t_8fa515c8",
+      "anchor": {
+        "exact": "What happens in review mode when the user has declined a history file",
+        "prefix": " by itself stop a direct edit.\n\n",
+        "suffix": " for the document?\n\nWhat happens",
+        "start": 2233
+      },
+      "messages": [
+        {
+          "id": "m_4307ed39",
+          "author": "claude",
+          "body": "This follows from storing proposals in the history file, which is opt-in. I suggest that switching either side to review asks again about creating the file, with the same warning, and review stays off on a no. OK?",
+          "ts": "2026-12-24T16:32:04.521Z"
+        },
+        {
+          "id": "m_eef737cf",
+          "author": "you",
+          "body": "Let me revise - there is always a companion file, but it either shows *current* information (open comments, open additions/deletions, etc.) or also includes historical information.",
+          "ts": "2026-12-24T16:34:23.972Z"
+        },
+        {
+          "id": "m_664104d4",
+          "author": "claude",
+          "body": "Done: feature 2 now has one companion file that always exists, either current only or with history. The first-use question asks about including history, with the warning, and review mode works either way.\n\nOne conflict: you decided earlier that resolved threads are kept forever. In a current-only file, resolved threads would leave the file. I suggest keeping them in the editor local data on this machine, so they are not lost but also not shared. OK?",
+          "ts": "2026-12-24T16:34:39.378Z"
+        },
+        {
+          "id": "m_2b66d670",
+          "author": "you",
+          "body": "No, if history isn't kept then resolved threads just go away.",
+          "ts": "2026-12-24T16:38:30.604Z"
+        },
+        {
+          "id": "m_2a94e837",
+          "author": "claude",
+          "body": "Updated the plan: with current only, resolved threads go away. The Decided section now says so too.",
+          "ts": "2026-12-24T16:39:35.546Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_8e785e49",
+      "createdAt": "2026-12-24T16:32:04.521Z",
+      "updatedAt": "2026-12-24T16:39:35.546Z",
+      "done": false
+    },
+    {
+      "id": "t_69cf7dcd",
+      "anchor": {
+        "exact": "happens",
+        "prefix": "ry file for the document?\n\nWhat ",
+        "suffix": " to a proposal when the text und",
+        "start": 2327
+      },
+      "messages": [
+        {
+          "id": "m_efc9889b",
+          "author": "you",
+          "body": "How do apps like Microsoft Word and Google Docs handle this case?",
+          "ts": "2026-12-24T16:32:26.622Z"
+        },
+        {
+          "id": "m_c8bb4c19",
+          "author": "claude",
+          "body": "They mostly avoid the case. Both keep suggestions inside the document as marked-up text, so a suggestion moves with the text around it. In Word, if one reviewer deletes text another inserted, both changes are kept, one inside the other, and both show. For Google Docs, I found nothing official on direct edits to text under a suggestion. As I recall, the edit just lands and the suggestion covers whatever is left.\n\nWe cannot copy that fully, because the markdown file stays clean and Claude or git can change it directly. I suggest:\n- Text elsewhere changed: the proposal moves with its passage.\n- The passage itself changed: the proposal is marked out of date, showing the text it was written against and the text now. It cannot be approved until its author updates it.\n- The passage was deleted: same, pinned near where the text was.\n\nThumbs-up and I will put that in the plan.\n\nWord sources: https://tiptap.dev/docs/conversion/export/docx/tracked-changes.md and https://learn.microsoft.com/en-us/answers/questions/4780784/find-nested-tracked-changes-with-vba",
+          "ts": "2026-12-24T16:32:44.186Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_dd9b5e8a",
+          "author": "claude",
+          "body": "Added as step 6 of \"How review mode could work\", and removed the open question.",
+          "ts": "2026-12-24T16:35:05.349Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_a72662cc",
+      "createdAt": "2026-12-24T16:32:26.622Z",
+      "updatedAt": "2026-12-24T16:35:05.349Z"
+    },
+    {
+      "id": "t_dc2c9897",
+      "anchor": {
+        "exact": "skip review",
+        "prefix": "ed?\n\nCan a party in review mode ",
+        "suffix": " for small fixes such as typos?\n",
+        "start": 2430
+      },
+      "messages": [
+        {
+          "id": "m_0038707c",
+          "author": "you",
+          "body": "For the agent, yes.  For the human, no - anything they type must automatically be shown as an addition/deletion.",
+          "ts": "2026-12-24T16:33:23.119Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_a72662cc",
+      "createdAt": "2026-12-24T16:33:23.119Z",
+      "updatedAt": "2026-12-24T16:33:28.969Z",
+      "done": true
+    },
+    {
+      "id": "t_475abafa",
+      "anchor": {
+        "exact": "keeps",
+        "prefix": "dates it.\n\nOpen questions\n\nWhat ",
+        "suffix": " Claude to its mode? It edits th",
+        "start": 2624
+      },
+      "messages": [
+        {
+          "id": "m_7de012be",
+          "author": "you",
+          "body": "Interesting question - what do you recommend?",
+          "ts": "2026-12-24T16:35:23.444Z"
+        },
+        {
+          "id": "m_52f85568",
+          "author": "claude",
+          "body": "Three layers:\n1. Tell it. Each notice states the current mode, and the skill says what it allows.\n2. Block it. A Claude Code hook refuses Edit and Write on a doc when Claude is in review or comment, and points it to the propose command. Typo fixes would use a separate small-fix command, allowed in review only.\n3. Catch the rest. An edit through the shell gets past the hook, so if the file changes on disk while Claude is not in edit, the editor flags the change and offers Undo. It cannot tell Claude from you in another app, so it should flag, not revert.\n\nThe hook would ship in the status-line mod, which is optional today, so review mode would need it installed for layer 2. Whether a typo is really a typo stays on trust, but it would show in the diff. Thumbs-up and I will put this in the plan.",
+          "ts": "2026-12-24T16:35:33.227Z",
+          "reaction": "up"
+        },
+        {
+          "id": "m_9f7a246b",
+          "author": "claude",
+          "body": "Added to the plan as \"Keeping Claude to its mode\". That was the last open question for feature 1.",
+          "ts": "2026-12-24T16:39:35.533Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_88d1e60b",
+      "createdAt": "2026-12-24T16:35:23.444Z",
+      "updatedAt": "2026-12-24T16:39:35.533Z"
+    },
+    {
+      "id": "t_6d97c22e",
+      "anchor": {
+        "exact": "extension",
+        "prefix": " Pages site is public. A Chrome ",
+        "suffix": " fills the gap (see \"Viewing on ",
+        "start": 7839
+      },
+      "messages": [
+        {
+          "id": "m_70d6401d",
+          "author": "you",
+          "body": "This should be a separate component independent of live-markdown.  Prepare a HANDOFF.md file and I'll start a new project for it.  It should add a \"View Page\" button to any HTML file in github.",
+          "ts": "2026-12-24T16:44:53.192Z"
+        },
+        {
+          "id": "m_036159c6",
+          "author": "claude",
+          "body": "Done: HANDOFF.md is in this branch folder, next to PLAN.md, and the plan now only mentions the extension as a separate project.\n\nTwo things to know. Fetching from a private repo is untested, so the handoff says to check that first. And I had said the page would get no network access. For any HTML file that would break pages that load fonts or libraries, so the handoff suggests allowing it and lists it as an open question.",
+          "ts": "2026-12-24T16:45:34.292Z"
+        }
+      ],
+      "state": "resolved",
+      "baseSnapshot": "s_b11d2dd8",
+      "createdAt": "2026-12-24T16:44:53.192Z",
+      "updatedAt": "2026-12-24T16:45:34.292Z"
+    }
+  ]
+}
