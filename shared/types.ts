@@ -120,6 +120,8 @@ export type OrphanedComments = {
   /** The old doc's path in the repo */
   path: string;
   threads: number;
+  /** They come with a full history, so attaching them starts one for this doc */
+  history: boolean;
   /** Some of its comments quote text that is in this doc */
   matches: boolean;
 };

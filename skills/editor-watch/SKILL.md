@@ -72,8 +72,9 @@ If `open` says how many resolved threads a no would delete, put that number in t
 Then run `$EDITOR_CLI history <file.md> on` or `off`. A no takes effect at once. A yes doesn't: a
 bar above the doc asks the user to confirm it in the editor, which also asks whether to add
 versions saved before now. Tell them so, and make sure the doc is open for them. The answer is
-remembered in the file, so this comes up once per doc. Never answer for the user: without a clear yes or no, leave it unset
-and everything keeps working as it is. They can change it in the editor's History panel.
+remembered in the file, so this comes up once per doc. Never answer for the user: without a clear yes or no, leave it unset.
+A doc that already had comments then keeps them all, but in a new doc a resolved comment is
+deleted, as with a no. They can change it in the editor's History panel.
 
 When the file holds your revision of text the user already wrote, open it on the diff from
 their version: write their text to the file, `open` it, wait two seconds for the editor to

@@ -70,6 +70,8 @@ export type Orphan = {
   /** The doc's old path in the repo */
   path: string;
   threads: Omit<Thread, "path">[];
+  /** Its companion file keeps history */
+  history: boolean;
 };
 
 type Stray = { path: string; threads: Thread[]; json?: string; companion?: string };
@@ -361,7 +363,11 @@ export class CommentStore {
   orphans(doc: string): Orphan[] {
     return this.strays(doc)
       .filter((s) => s.threads.length)
-      .map(({ path, threads }) => ({ path, threads: threads.map(({ path: _, ...t }) => t) }));
+      .map(({ path, threads, companion }) => ({
+        path,
+        threads: threads.map(({ path: _, ...t }) => t),
+        history: !!companion && historySetting(readCompanion(companion)!.events) === true,
+      }));
   }
 
   /**

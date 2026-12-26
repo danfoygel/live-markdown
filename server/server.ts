@@ -516,20 +516,30 @@ async function api(req: Request, url: URL): Promise<Response> {
     const orphans: OrphanedComments[] = found.map((o) => ({
       path: o.path,
       threads: o.threads.length,
+      history: o.history,
       matches: o.threads.some((t) => quotesFrom(text, t.anchor)),
     }));
     return json({ orphans });
   }
 
   if (p === "/api/orphans/attach" && method === "POST") {
-    const b = await body<{ path: string; from: string }>(req);
+    const b = await body<{ path: string; from: string; history?: boolean }>(req);
     const path = resolvePath(String(b.path ?? ""));
     if (!path || !existsSync(path)) return bad("no such markdown file", 404);
+    // Taking over a full history starts one here, which the user has to confirm
+    // in the editor like any other yes (POST /api/companion).
+    if (
+      comments.companion(path)?.history === null &&
+      comments.orphans(path).some((o) => o.path === b.from && o.history) &&
+      !(b.history === true && req.headers.get("origin"))
+    )
+      return bad(`${b.from} kept its full history: confirm in the editor that this file will too`);
     if (!comments.attach(path, String(b.from ?? "")))
       return bad(`no comments left behind by ${b.from}`, 404);
     // Comments nobody had picked up go to the session watching this file.
     if (watched(path)) await deliverAll(pendingThreads(path));
     broadcastThreads(path);
+    broadcast({ type: "history", path });
     return json({ threads: comments.threadsFor(path) });
   }
 

@@ -170,6 +170,24 @@ test("the page is served in a sandbox, and errors reach the client as messages",
   );
 });
 
+test("attaching a history to a doc nobody was asked about needs the user's yes", async () => {
+  const [old, now] = ["OLD.md", "NOW.md"].map((n) => join(repo, n));
+  writeFileSync(old, "b\n");
+  writeFileSync(now, "b\n");
+  await call("/api/companion", { path: old, history: true, versions: false });
+  const anchor = { exact: "b", prefix: "", suffix: "", start: 0 };
+  await call("/api/threads", { path: old, anchor, body: "q" });
+  rmSync(old);
+  const where = `path=${encodeURIComponent(now)}`;
+  const { orphans } = await call<{ orphans: unknown[] }>(`/api/orphans?${where}`);
+  expect(orphans).toMatchObject([{ path: "OLD.md", threads: 1, history: true }]);
+  expect(call("/api/orphans/attach", { path: now, from: "OLD.md" })).rejects.toThrow("confirm in the editor");
+  expect(existsSync(join(repo, "NOW.history.html"))).toBe(false);
+  await call("/api/orphans/attach", { path: now, from: "OLD.md", history: true });
+  const c = await call<{ companion: Companion }>(`/api/companion?${where}`);
+  expect(c.companion.history).toBe(true);
+});
+
 test("a no puts the versions back on this machine and out of the file", async () => {
   const n = edits().length;
   await call("/api/companion", { path: doc, history: false });

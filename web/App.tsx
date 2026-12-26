@@ -355,8 +355,21 @@ export function App() {
 
   const attachOrphan = async (from: string) => {
     if (!file) return;
+    const starts =
+      history?.companion?.history !== true && orphans.some((o) => o.path === from && o.history);
+    if (
+      starts &&
+      !confirm(
+        `${from} kept its full history. Attach it, and keep the full history of this file too?\n\nIt records every comment and edit, to be committed to git. That includes text you type and then delete, such as a pasted password or a harsh first draft. Removing it later means rewriting git history.`,
+      )
+    )
+      return;
     try {
-      const r = await api<{ threads: Thread[] }>("/api/orphans/attach", { path: file.path, from });
+      const r = await api<{ threads: Thread[] }>("/api/orphans/attach", {
+        path: file.path,
+        from,
+        history: starts,
+      });
       setThreads(r.threads);
       setOrphans([]);
       toast({ text: `Attached the comments from ${from}` });
