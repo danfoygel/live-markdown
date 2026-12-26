@@ -5,6 +5,7 @@
 //                                                        open a file (starts the server if needed) and,
 //                                                        from a Claude Code session, watch its comments
 //   bun cli.ts start                          start the server in the background
+//   bun cli.ts restart                        stop the server and start it from this checkout's code
 //   bun cli.ts status                         server, watchers, waiting comments
 //   bun cli.ts context                        file + selection open in the editor
 //   bun cli.ts event <id>                     the full text behind a one-line editor notice
@@ -20,7 +21,7 @@
 //   bun cli.ts unwatch [file]                 stop sending them here
 //   bun cli.ts watch-url [file]               WebSocket URL for the Monitor tool (the older way to watch)
 
-import { mkdirSync, openSync } from "node:fs";
+import { existsSync, mkdirSync, openSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Thread } from "./shared/types";
 
@@ -48,12 +49,12 @@ async function running(): Promise<boolean> {
   }
 }
 
-async function ensureServer(): Promise<void> {
+async function ensureServer(cwd = process.cwd()): Promise<void> {
   if (await running()) return;
   mkdirSync(join(DIR, "data"), { recursive: true });
   const log = openSync(join(DIR, "data", "server.log"), "a");
   const proc = Bun.spawn(["bun", join(DIR, "server", "server.ts")], {
-    cwd: process.cwd(),
+    cwd,
     stdio: ["ignore", log, log],
     env: { ...process.env, NODE_ENV: "production" },
   });
@@ -63,6 +64,33 @@ async function ensureServer(): Promise<void> {
     if (await running()) return;
   }
   throw new Error(`server didn't start; see ${join(DIR, "data", "server.log")}`);
+}
+
+/** What holds the server's port, or null. Throws when it isn't this editor. */
+function serverProcess(): { pid: number; cwd: string | null } | null {
+  const run = (...cmd: string[]) => Bun.spawnSync(cmd).stdout.toString().trim();
+  const pid = Number(run("lsof", "-nP", "-t", `-iTCP:${PORT}`, "-sTCP:LISTEN").split("\n")[0]);
+  if (!pid) return null;
+  const command = run("ps", "-o", "command=", "-p", String(pid));
+  if (!/\bbun\b.*\bserver\/server\.ts\b/.test(command))
+    throw new Error(`port ${PORT} is held by something else, left alone: ${command} (pid ${pid})`);
+  const cwd = run("lsof", "-a", "-p", String(pid), "-d", "cwd", "-Fn").match(/^n(.+)$/m)?.[1];
+  return { pid, cwd: cwd && existsSync(cwd) ? cwd : null };
+}
+
+// Relative paths resolve against the repo the server was started in
+// (server/store.ts), so the new one starts in the same folder as the old one.
+async function restart(): Promise<string> {
+  const old = serverProcess();
+  if (old) {
+    process.kill(old.pid);
+    for (let i = 0; i < 50 && serverProcess(); i++) await Bun.sleep(100);
+    if (serverProcess()) throw new Error(`the server (pid ${old.pid}) didn't stop within 5 seconds`);
+  } else if (await running()) {
+    throw new Error("a server is running, but its process wasn't found (is lsof installed?)");
+  }
+  await ensureServer(old?.cwd ?? undefined);
+  return old ? "Restarted" : "It wasn't running. Started";
 }
 
 const absolute = (p: string) =>
@@ -115,6 +143,9 @@ async function main(argv: string[]): Promise<number> {
     case "start":
       await ensureServer();
       console.log(`Editor running at ${BASE}`);
+      return 0;
+    case "restart":
+      console.log(`${await restart()}: ${BASE}, running the code in ${DIR}`);
       return 0;
     case "open": {
       if (!args[0]) throw new Error("usage: open <file.md>");
