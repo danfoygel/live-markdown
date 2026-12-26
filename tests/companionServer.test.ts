@@ -90,7 +90,7 @@ test("a yes passed on by Claude only asks the user, who can dismiss it", async (
 });
 
 test("a yes has to say whether earlier versions go in, and can leave them out", async () => {
-  expect(call("/api/companion", { path: doc, history: true })).rejects.toThrow("earlier versions");
+  await expect(call("/api/companion", { path: doc, history: true })).rejects.toThrow("earlier versions");
   await call("/api/companion", { path: doc, history: true, versions: false });
   expect((await history()).companion).toMatchObject({ history: true, requested: false });
   expect(edits().map((e) => e.text)).toEqual(["one two\n"]);
@@ -165,7 +165,7 @@ test("the page is served in a sandbox, and errors reach the client as messages",
   writeFileSync(join(repo, "B.md"), "b\n");
   writeFileSync(join(repo, "B.history.html"), "mine");
   const anchor = { exact: "b", prefix: "", suffix: "", start: 0 };
-  expect(call("/api/threads", { path: join(repo, "B.md"), anchor, body: "q" })).rejects.toThrow(
+  await expect(call("/api/threads", { path: join(repo, "B.md"), anchor, body: "q" })).rejects.toThrow(
     "isn't a companion file",
   );
 });
@@ -181,7 +181,7 @@ test("attaching a history to a doc nobody was asked about needs the user's yes",
   const where = `path=${encodeURIComponent(now)}`;
   const { orphans } = await call<{ orphans: unknown[] }>(`/api/orphans?${where}`);
   expect(orphans).toMatchObject([{ path: "OLD.md", threads: 1, history: true }]);
-  expect(call("/api/orphans/attach", { path: now, from: "OLD.md" })).rejects.toThrow("confirm in the editor");
+  await expect(call("/api/orphans/attach", { path: now, from: "OLD.md" })).rejects.toThrow("confirm in the editor");
   expect(existsSync(join(repo, "NOW.history.html"))).toBe(false);
   await call("/api/orphans/attach", { path: now, from: "OLD.md", history: true });
   const c = await call<{ companion: Companion }>(`/api/companion?${where}`);
