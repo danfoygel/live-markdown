@@ -148,6 +148,22 @@ test("a question leaves the change open, in a thread the user can answer", async
   expect((await state()).proposals[0].thread).toBe(t.id);
 });
 
+test("a thread on a deletion or a rejected addition lands there, past the user's earlier changes", async () => {
+  await mode("you", "review");
+  const added = "A long paragraph, added above. ".repeat(12).trim();
+  await type("# Plan\n", `# Plan\n\n${added}\n`);
+  await type("\nThe last paragraph.\n", "");
+  await type("- two\n", "- two\n- three\n");
+  const { proposals } = await state();
+  const deletion = proposals.find((p) => p.before.includes("The last"))!;
+  const addition = proposals.find((p) => p.after.includes("three"))!;
+  await cli("reply", deletion.id, "Why remove this?");
+  await cli("reject", addition.id, "There are only two.");
+  const [asked, rejected] = (await threads()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  expect(asked.anchor.prefix.trimEnd()).toEndWith("three");
+  expect(rejected.anchor.exact || rejected.anchor.prefix.trimEnd()).toEndWith("two");
+});
+
 test("changes made while nobody watched go to the next session that does", async () => {
   await mode("you", "review");
   await type("a file", "a database");
@@ -261,6 +277,8 @@ test("a direct edit in review mode is flagged, not reverted, and undo spares lat
   expect((await state()).outside).toMatchObject({ count: 1 });
   expect(disk()).toContain("- sneaky");
   await type("The last", "The final");
+  const claudes = await fetch(`${BASE}/api/review/outside`, { method: "POST", body: JSON.stringify({ path: doc }) });
+  expect(claudes.status).toBe(403);
   await call("/api/review/outside", { path: doc, undo: true });
   expect(disk()).toBe(DOC.replace("The last", "The final"));
   expect((await state()).outside).toBeNull();

@@ -322,10 +322,9 @@ function modeChanged(path: string, was: Mode): void {
 /** Starts a thread from Claude about one of the user's proposals. */
 function threadOn(path: string, p: Proposal, source: string, message: string): Thread {
   const shown = review.editorInfo(path).text;
-  const at = review.reviewState(path).proposals.find((x) => x.id === p.id)?.at ?? p.start;
   return comments.createThread(
     path,
-    anchorNear(shown, source, at),
+    anchorNear(shown, source, review.draftOffset(path, p)),
     message,
     history.latestSnapshot(path)?.id,
     "claude",
@@ -564,6 +563,8 @@ async function api(req: Request, url: URL): Promise<Response> {
 
   // The user's answer to changes made on disk while Claude wasn't in edit mode.
   if (p === "/api/review/outside" && method === "POST") {
+    // Not Claude's to clear: the warning may be about its own edit.
+    if (!req.headers.get("origin")) return bad("only the user can answer this, in the editor", 403);
     const b = await body<{ path: string; undo?: boolean }>(req);
     const path = resolvePath(String(b.path ?? ""));
     if (!path) return bad("not a markdown path");

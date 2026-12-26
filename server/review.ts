@@ -24,6 +24,7 @@ import {
   locate,
   overlaps,
   pin,
+  placed,
   saveDraft,
   spliceOf,
   type Change,
@@ -70,6 +71,16 @@ export function editorInfo(path: string): FileInfo {
   const info = readInfo(path);
   const text = draftOf(info.text, openProposals(path).filter(by("you")));
   return text === info.text ? info : { ...info, text, hash: sha1(`${info.text}\0${text}`) };
+}
+
+/** Where a proposal is in what the editor shows: the file's offset, moved by the user's changes before it. */
+export function draftOffset(path: string, p: Proposal): number {
+  const { text } = readInfo(path);
+  const { from, to } = locate(text, p) ?? pin(text, p);
+  return placed(text, openProposals(path).filter(by("you")))
+    // In the order placed() applies them: at the same spot, additions come first.
+    .filter((x) => x.p.id !== p.id && (x.from < from || (x.from === from && x.to < to)))
+    .reduce((at, x) => at + x.after.length - (x.to - x.from), from);
 }
 
 export function setMode(path: string, who: Party, mode: Mode): void {
