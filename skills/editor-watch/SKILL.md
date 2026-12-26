@@ -15,6 +15,7 @@ EDITOR_CLI: `bun ~/Dev/live-markdown/cli.ts` (change this path if the repo is cl
 Commands, each run as `$EDITOR_CLI <command>` from any folder:
 
 - `start`: start the server in the background (safe to run twice)
+- `restart`: stop the server and start it again, to pick up new code (watches are kept)
 - `open <file.md>`: open a file (prints its URL, starts the server if needed) and send its
   comments to this session
 - `watch [file]` / `unwatch [file]`: send comments on a file (or, with none, on files no

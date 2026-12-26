@@ -44,7 +44,12 @@ You need [Bun](https://bun.sh), git, and Claude Code.
 3. If you cloned somewhere other than `~/Dev/live-markdown`, change the path on the
    `EDITOR_CLI` line of `skills/editor-watch/SKILL.md`.
 
-That's all. Claude starts the editor's server when it first needs it.
+That's all. Claude starts the editor's server when it first needs it. After pulling a new
+version, restart it to run the new code:
+
+```bash
+bun ~/Dev/live-markdown/cli.ts restart
+```
 
 ## Working with Claude
 
